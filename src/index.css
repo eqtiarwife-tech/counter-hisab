@@ -7,9 +7,16 @@
     color: #0f172a;
   }
 
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
   .font-mono-num {
-    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: 'Plus Jakarta Sans', Arial, Helvetica, sans-serif;
     font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "zero" 0;
   }
 }
 

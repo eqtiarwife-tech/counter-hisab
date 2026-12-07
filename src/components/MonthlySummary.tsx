@@ -70,13 +70,13 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
     .reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
   return (
-    <section className="bg-white border border-slate-300 rounded-sm overflow-hidden">
-      <div className="px-3 py-2 bg-slate-100 border-b border-slate-300 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-bold text-slate-900">
+    <section className="bg-pink-100 border-2 border-pink-500 rounded-sm overflow-hidden">
+      <div className="px-3 py-2.5 bg-pink-600 text-white border-b border-pink-500 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-bold text-white">
           Monthly Summary
         </h2>
         <div className="flex items-center gap-2">
-          <label htmlFor="monthly-picker" className="text-xs font-medium text-slate-700">
+          <label htmlFor="monthly-picker" className="text-xs font-medium text-pink-100">
             Select Month:
           </label>
           <input
@@ -84,75 +84,75 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
             type="month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-2.5 py-1 text-sm font-mono-num bg-white border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+            className="px-2.5 py-1 text-sm font-mono-num bg-white text-slate-900 border border-pink-300 rounded-sm outline-none focus:border-pink-800"
           />
         </div>
       </div>
 
       {loading ? (
-        <div className="p-4 text-sm text-slate-600">Loading monthly records...</div>
+        <div className="p-4 text-sm text-pink-950">Loading monthly records...</div>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-b border-slate-300 bg-slate-50">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-pink-300 border-b border-pink-300 bg-pink-100">
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Total Tickets</div>
-              <div className="text-base font-bold font-mono-num text-slate-900">{totalTickets}</div>
+              <div className="text-xs text-pink-950">Total Tickets</div>
+              <div className="text-base font-bold font-mono-num text-slate-950">{totalTickets}</div>
             </div>
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Total Sales</div>
-              <div className="text-base font-bold font-mono-num text-slate-900">৳{formatTaka(totalSales)}</div>
+              <div className="text-xs text-pink-950">Total Sales</div>
+              <div className="text-base font-bold font-mono-num text-slate-950">৳{formatTaka(totalSales)}</div>
             </div>
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Cash Received</div>
-              <div className="text-base font-bold font-mono-num text-slate-900">৳{formatTaka(totalCash)}</div>
+              <div className="text-xs text-pink-950">Cash Received</div>
+              <div className="text-base font-bold font-mono-num text-slate-950">৳{formatTaka(totalCash)}</div>
             </div>
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Total Due</div>
-              <div className={`text-base font-bold font-mono-num ${totalDue > 0 ? 'text-red-700' : 'text-slate-900'}`}>
+              <div className="text-xs text-pink-950">Total Due</div>
+              <div className={`text-base font-bold font-mono-num ${totalDue > 0 ? 'text-red-700' : 'text-slate-950'}`}>
                 ৳{formatTaka(totalDue)}
               </div>
             </div>
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Total Expenses</div>
+              <div className="text-xs text-pink-950">Total Expenses</div>
               <div className="text-base font-bold font-mono-num text-red-700">৳{formatTaka(totalExpenses)}</div>
             </div>
             <div className="px-3 py-2.5">
-              <div className="text-xs text-slate-600">Total Commission</div>
-              <div className="text-base font-bold font-mono-num text-emerald-800">৳{formatTaka(totalCommission)}</div>
+              <div className="text-xs text-pink-950">Total Commission</div>
+              <div className="text-base font-bold font-mono-num text-emerald-900">৳{formatTaka(totalCommission)}</div>
             </div>
           </div>
 
-          <div className="overflow-x-auto excel-grid-scroll">
+          <div className="overflow-x-auto excel-grid-scroll bg-pink-50">
             <table className="w-full border-collapse text-left min-w-[600px]">
               <thead>
-                <tr className="bg-[#F1F5F9] border-b border-slate-300 text-[13px] font-semibold text-slate-800">
-                  <th className="px-3 py-2 border-r border-slate-300">Operator</th>
-                  <th className="px-3 py-2 text-right border-r border-slate-300">Tickets</th>
-                  <th className="px-3 py-2 text-right border-r border-slate-300">Sales (৳)</th>
-                  <th className="px-3 py-2 text-right border-r border-slate-300">Cash (৳)</th>
-                  <th className="px-3 py-2 text-right border-r border-slate-300">Due (৳)</th>
+                <tr className="bg-pink-200 border-b border-pink-400 text-[13px] font-semibold text-pink-950">
+                  <th className="px-3 py-2 border-r border-pink-300">Operator</th>
+                  <th className="px-3 py-2 text-right border-r border-pink-300">Tickets</th>
+                  <th className="px-3 py-2 text-right border-r border-pink-300">Sales (৳)</th>
+                  <th className="px-3 py-2 text-right border-r border-pink-300">Cash (৳)</th>
+                  <th className="px-3 py-2 text-right border-r border-pink-300">Due (৳)</th>
                   <th className="px-3 py-2 text-right">Commission (৳)</th>
                 </tr>
               </thead>
               <tbody>
                 {Array.from(opMap.values()).map((op) => (
-                  <tr key={op.name} className="border-b border-slate-200 text-[14px]">
-                    <td className="px-3 py-2 font-medium text-slate-900 border-r border-slate-200">
+                  <tr key={op.name} className="bg-pink-50 border-b border-pink-200 text-[14px]">
+                    <td className="px-3 py-2 font-medium text-slate-900 border-r border-pink-200">
                       {op.name}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono-num border-r border-slate-200">
+                    <td className="px-3 py-2 text-right font-mono-num border-r border-pink-200">
                       {op.tickets}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono-num border-r border-slate-200">
+                    <td className="px-3 py-2 text-right font-mono-num border-r border-pink-200">
                       ৳{formatTaka(op.totalTaka)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono-num border-r border-slate-200">
+                    <td className="px-3 py-2 text-right font-mono-num border-r border-pink-200">
                       ৳{formatTaka(op.cashReceived)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono-num border-r border-slate-200">
+                    <td className="px-3 py-2 text-right font-mono-num border-r border-pink-200">
                       ৳{formatTaka(op.due)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono-num text-emerald-800">
+                    <td className="px-3 py-2 text-right font-mono-num text-emerald-900 font-medium">
                       ৳{formatTaka(op.commission)}
                     </td>
                   </tr>

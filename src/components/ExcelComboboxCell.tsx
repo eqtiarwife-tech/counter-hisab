@@ -212,7 +212,7 @@ export const ExcelComboboxCell: React.FC<ExcelComboboxCellProps> = ({
           setHighlightIdx(0);
         }}
         onKeyDown={handleKeyDown}
-        className="w-full h-full px-2.5 py-2 text-[14px] bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600 truncate"
+        className="w-full h-full px-2.5 py-2 text-[14px] bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-emerald-700 truncate"
       />
 
       {open &&

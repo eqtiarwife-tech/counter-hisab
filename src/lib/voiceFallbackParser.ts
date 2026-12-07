@@ -2,17 +2,72 @@ import type { BusOperator, ParsedVoiceSale } from '../types/ledger';
 import { addDays, formatYyyyMmDd } from './businessDay';
 
 const NUMBER_WORDS: Record<string, number> = {
-  one: 1, a: 1, single: 1, ek: 1, ekta: 1, এক: 1, একটা: 1, একটি: 1, एक: 1,
-  two: 2, couple: 2, dui: 2, duita: 2, do: 2, দুই: 2, দুইটা: 2, দুটো: 2, দুটি: 2, दो: 2,
-  three: 3, tin: 3, tinta: 3, teen: 3, তিন: 3, তিনটা: 3, তিনটি: 3, तीन: 3,
-  four: 4, char: 4, charta: 4, চার: 4, চারটা: 4, চারটি: 4, चार: 4,
-  five: 5, pach: 5, pachta: 5, paanch: 5, পাঁচ: 5, পাঁচটা: 5, পাঁচটি: 5, पांच: 5,
-  six: 6, choy: 6, chhe: 6, ছয়: 6, ছয়: 6, ছয়টা: 6, छह: 6,
-  seven: 7, sat: 7, saat: 7, সাত: 7, সাতটা: 7, सात: 7,
-  eight: 8, aat: 8, aath: 8, আট: 8, আটটা: 8, आठ: 8,
-  nine: 9, noy: 9, nau: 9, নয়: 9, নয়: 9, नौ: 9,
-  ten: 10, dosh: 10, das: 10, দশ: 10, দশটা: 10, दस: 10,
+  one: 1, a: 1, single: 1, ek: 1, ekta: 1, এক: 1, একটা: 1, একটি: 1, একজন: 1, एक: 1,
+  two: 2, couple: 2, dui: 2, duita: 2, duto: 2, do: 2, দুই: 2, দুইটা: 2, দুটো: 2, দুটি: 2, দুজন: 2, दो: 2,
+  three: 3, tin: 3, tinta: 3, teen: 3, তিন: 3, তিনটা: 3, তিনটি: 3, তিনটে: 3, तीन: 3,
+  four: 4, char: 4, charta: 4, চার: 4, চারটা: 4, চারটি: 4, চারটে: 4, चार: 4,
+  five: 5, pach: 5, pachta: 5, paanch: 5, পাঁচ: 5, পাচ: 5, পাঁচটা: 5, পাঁচটি: 5, পাঁচজন: 5, पांच: 5,
+  six: 6, choy: 6, chhe: 6, ছয়: 6, ছয়: 6, ছয়টা: 6, ছয়টা: 6, ছয়টি: 6, छह: 6,
+  seven: 7, sat: 7, saat: 7, সাত: 7, সাতটা: 7, সাতটি: 7, सात: 7,
+  eight: 8, aat: 8, aath: 8, আট: 8, আটটা: 8, আটটি: 8, आठ: 8,
+  nine: 9, noy: 9, nau: 9, নয়: 9, নয়: 9, নয়টা: 9, নয়টা: 9, नौ: 9,
+  ten: 10, dosh: 10, das: 10, দশ: 10, দশটা: 10, দশটি: 10, दस: 10,
+  eleven: 11, এগারো: 11, twelve: 12, বারো: 12,
+  fifteen: 15, পনেরো: 15, twenty: 20, বিশ: 20, কুড়ি: 20,
 };
+
+const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
+  { pattern: /আড়াই\s*হাজার|আড়াই\s*হাজার|arai\s*hajar/i, value: 2500 },
+  { pattern: /দেড়\s*হাজার|দেড়\s*হাজার|der\s*hajar/i, value: 1500 },
+  { pattern: /সাড়ে\s*নয়শ(?:ো)?|সাড়ে\s*নয়শ(?:ো)?/i, value: 950 },
+  { pattern: /সাড়ে\s*আটশ(?:ো)?|সাড়ে\s*আটশ(?:ো)?/i, value: 850 },
+  { pattern: /সাড়ে\s*সাতশ(?:ো)?|সাড়ে\s*সাতশ(?:ো)?/i, value: 750 },
+  { pattern: /সাড়ে\s*ছয়শ(?:ো)?|সাড়ে\s*ছয়শ(?:ো)?/i, value: 650 },
+  { pattern: /সাড়ে\s*পাঁচশ(?:ো)?|সাড়ে\s*পাচশ(?:ো)?/i, value: 550 },
+  { pattern: /সাড়ে\s*চারশ(?:ো)?|সাড়ে\s*চারশ(?:ো)?/i, value: 450 },
+  { pattern: /সাড়ে\s*তিনশ(?:ো)?|সাড়ে\s*তিনশ(?:ো)?/i, value: 350 },
+  { pattern: /দুই\s*হাজার|দু\s*হাজার|dui\s*hajar/i, value: 2000 },
+  { pattern: /তিন\s*হাজার|tin\s*hajar/i, value: 3000 },
+  { pattern: /চার\s*হাজার|char\s*hajar/i, value: 4000 },
+  { pattern: /পাঁচ\s*হাজার|pach\s*hajar/i, value: 5000 },
+  { pattern: /এক\s*হাজার|হাজার|ek\s*hajar/i, value: 1000 },
+  { pattern: /আঠারো\s*শ(?:ো|ত)?|আঠারোশো/i, value: 1800 },
+  { pattern: /ষোল\s*শ(?:ো|ত)?|ষোলোশো/i, value: 1600 },
+  { pattern: /পনেরো\s*শ(?:ো|ত)?|পনেরোশো/i, value: 1500 },
+  { pattern: /চৌদ্দ\s*শ(?:ো|ত)?|চৌদ্দশো/i, value: 1400 },
+  { pattern: /তেরো\s*শ(?:ো|ত)?|তেরোশো/i, value: 1300 },
+  { pattern: /বারো\s*শ(?:ো|ত)?|বারোশো/i, value: 1200 },
+  { pattern: /এগারো\s*শ(?:ো|ত)?|এগারোশো/i, value: 1100 },
+  { pattern: /নয়\s*শ(?:ো|ত)?|নয়\s*শ(?:ো|ত)?|নয়শো|নয়শো/i, value: 900 },
+  { pattern: /আট\s*শ(?:ো|ত)?|আটশো/i, value: 800 },
+  { pattern: /সাত\s*শ(?:ো|ত)?|সাতশো/i, value: 700 },
+  { pattern: /ছয়\s*শ(?:ো|ত)?|ছয়\s*শ(?:ো|ত)?|ছয়শো|ছয়শো/i, value: 600 },
+  { pattern: /পাঁচ\s*শ(?:ো|ত)?|পাচ\s*শ(?:ো|ত)?|পাঁচশো|পাচশো/i, value: 500 },
+  { pattern: /চার\s*শ(?:ো|ত)?|চারশো/i, value: 400 },
+  { pattern: /তিন\s*শ(?:ো|ত)?|তিনশো/i, value: 300 },
+  { pattern: /দুই\s*শ(?:ো|ত)?|দুইশো|দুশো/i, value: 200 },
+  { pattern: /এক\s*শ(?:ো|ত)?|একশো/i, value: 100 },
+];
+
+const PLACE_ALIASES: Array<{ pattern: RegExp; canonical: string }> = [
+  { pattern: /ঢাকা|ঢাকায়|ঢাকায়|\bdhaka\b/i, canonical: 'Dhaka' },
+  { pattern: /চট্টগ্রাম|চট্রগ্রাম|চিটাগং|চিটাগাং|চাঁটগাঁ|\bchattogram\b|\bchittagong\b/i, canonical: 'Chattogram' },
+  { pattern: /কক্সবাজার|কক্স\s*বাজার|\bcox'?s\s*bazar\b|\bcoxsbazar\b/i, canonical: "Cox's Bazar" },
+  { pattern: /ফেনী|ফেনি|\bfeni\b/i, canonical: 'Feni' },
+  { pattern: /কুমিল্লা|\bcomilla\b|\bcumilla\b/i, canonical: 'Comilla' },
+  { pattern: /সিলেট|\bsylhet\b/i, canonical: 'Sylhet' },
+  { pattern: /নোয়াখালী|নোয়াখালী|\bnoakhali\b/i, canonical: 'Noakhali' },
+  { pattern: /রাজশাহী|রাজশাহি|\brajshahi\b/i, canonical: 'Rajshahi' },
+  { pattern: /খুলনা|\bkhulna\b/i, canonical: 'Khulna' },
+  { pattern: /বরিশাল|\bbarishal\b|\bbarisal\b/i, canonical: 'Barishal' },
+  { pattern: /রংপুর|\brangpur\b/i, canonical: 'Rangpur' },
+  { pattern: /বগুড়া|বগুড়া|\bbogura\b|\bbogra\b/i, canonical: 'Bogura' },
+  { pattern: /ময়মনসিংহ|ময়মনসিংহ|\bmymensingh\b/i, canonical: 'Mymensingh' },
+  { pattern: /চাঁদপুর|\bchandpur\b/i, canonical: 'Chandpur' },
+  { pattern: /লক্ষ্মীপুর|লক্ষীপুর|\blakshmipur\b/i, canonical: 'Lakshmipur' },
+  { pattern: /ব্রাহ্মণবাড়িয়া|ব্রাহ্মণবাড়িয়া|\bbrahmanbaria\b/i, canonical: 'Brahmanbaria' },
+  { pattern: /যশোর|\bjashore\b|\bjessore\b/i, canonical: 'Jashore' },
+];
 
 function normalizeDigits(text: string): string {
   const bn = '০১২৩৪৫৬৭৮৯';
@@ -31,12 +86,21 @@ export function fallbackParseVoiceTranscript(
   const transcript = rawTranscript.trim();
   const norm = normalizeDigits(transcript).toLowerCase();
 
-  // 1. Operator detection
+  // 1. Operator detection (including common Bengali speech-to-text mishearings)
   let matchedOperator = '';
   const operatorAliases: Array<{ pattern: RegExp; name: string }> = [
-    { pattern: /\b(lal\s*sabuj|lalsabuj)\b|লাল\s*সবুজ|लाल\s*सबुज/i, name: 'Lal Sabuj' },
-    { pattern: /\b(ena)\b|এনা|एना/i, name: 'Ena' },
-    { pattern: /\b(imperial)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|इम्पीरियल/i, name: 'Imperial' },
+    {
+      pattern: /\b(lal\s*sabuj|lalsabuj|lal\s*sabuz)\b|লাল\s*সবুজ|লালসবুজ|লাল\s*সাবুজ|লাল\s*সুবুজ|লাল\s*সাপুজ|लाल\s*सबुज/i,
+      name: 'Lal Sabuj',
+    },
+    {
+      pattern: /\b(ena|enna)\b|এনা|এনার|এনে|অ্যানা|ইনা|হেনা|एना/i,
+      name: 'Ena',
+    },
+    {
+      pattern: /\b(imperial)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|ইম্পিরিয়াল|এম্পেরিয়াল|इम्पीरियल/i,
+      name: 'Imperial',
+    },
   ];
 
   for (const op of operators) {
@@ -48,7 +112,10 @@ export function fallbackParseVoiceTranscript(
   if (!matchedOperator) {
     for (const alias of operatorAliases) {
       if (alias.pattern.test(transcript)) {
-        matchedOperator = alias.name;
+        const customOp = operators.find(
+          (o) => o.name.toLowerCase() === alias.name.toLowerCase(),
+        );
+        matchedOperator = customOp ? customOp.name : alias.name;
         break;
       }
     }
@@ -71,19 +138,44 @@ export function fallbackParseVoiceTranscript(
     }
   }
   if (!matchedCoach) {
-    const coachMatch = norm.match(/(?:coach|গাড়ি|গাড়ি|কোস|कोच)\s*#?\s*([a-z0-9-]+(?:\s*ctg)?)/i);
+    // Match "205 সিটিজি" / "205 চিটাগং" -> "205 CTG"
+    const ctgMatch = norm.match(/\b(\d{2,4})\s*(?:ctg|সিটিজি|চিটাগং|চট্টগ্রাম)\b/i);
+    if (ctgMatch?.[1]) {
+      const candidate = `${ctgMatch[1]} CTG`;
+      const exact = candidateCoaches.find((c) => c.toLowerCase() === candidate.toLowerCase());
+      matchedCoach = exact || candidate;
+    }
+  }
+  if (!matchedCoach) {
+    const coachMatch = norm.match(
+      /(?:coach|কোচ|কোস|গাড়ি|গাড়ি|বাস|নাম্বার|নম্বর|number|कोच)\s*#?\s*([a-z0-9-]+(?:\s*ctg)?)/i,
+    );
     if (coachMatch?.[1]) {
       matchedCoach = coachMatch[1].toUpperCase();
+    }
+  }
+  if (!matchedCoach) {
+    // Check standalone numeric matches against known coaches for selected operator
+    const standaloneNums = Array.from(norm.matchAll(/\b(\d{2,4})\b/g)).map((m) => m[1]);
+    for (const num of standaloneNums) {
+      const foundCoach = candidateCoaches.find((c) => c.split(/\s+/)[0] === num);
+      if (foundCoach) {
+        matchedCoach = foundCoach;
+        break;
+      }
     }
   }
 
   // 3. Travel date detection
   let travelDate = businessDate;
-  if (/tomorrow|কাল|আগামীকাল|कल/i.test(norm)) {
+  if (/পরশু|day after tomorrow/i.test(norm)) {
+    travelDate = addDays(businessDate, 2);
+  } else if (/tomorrow|আগামীকাল|কালকে|কাল\b|कल/i.test(norm)) {
     travelDate = addDays(businessDate, 1);
   } else {
-    const ordinalMatch = norm.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b(?=\s*(?:tarik|তারিখ|तारीख|date|of|,|$))/i)
-      || norm.match(/(?:date|tarik|তারিখ|तारीख)\s*(\d{1,2})/i);
+    const ordinalMatch =
+      norm.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b(?=\s*(?:tarik|তারিখ|তারিখে|तारीख|date|of|,|$))/i) ||
+      norm.match(/(?:date|tarik|তারিখ|তারিখে|तारीख)\s*(\d{1,2})/i);
     if (ordinalMatch?.[1]) {
       const dayNum = Number(ordinalMatch[1]);
       if (dayNum >= 1 && dayNum <= 31) {
@@ -98,52 +190,99 @@ export function fallbackParseVoiceTranscript(
     }
   }
 
-  // 4. Places
+  // 4. Places (preserve order of mention in speech, matching both custom places and Bengali aliases)
+  const placeHits: Array<{ index: number; place: string }> = [];
+  for (const p of places) {
+    const idx = norm.indexOf(p.toLowerCase());
+    if (idx >= 0) {
+      placeHits.push({ index: idx, place: p });
+    }
+  }
+  for (const alias of PLACE_ALIASES) {
+    const m = alias.pattern.exec(norm);
+    if (m && !placeHits.some((h) => h.place.toLowerCase() === alias.canonical.toLowerCase())) {
+      const matchingUserPlace = places.find(
+        (p) => p.toLowerCase() === alias.canonical.toLowerCase(),
+      );
+      placeHits.push({ index: m.index, place: matchingUserPlace || alias.canonical });
+    }
+  }
+  placeHits.sort((a, b) => a.index - b.index);
+
   let fromPlace = '';
   let toPlace = '';
-  const foundPlaces = places.filter((p) => norm.includes(p.toLowerCase()));
-  if (foundPlaces.length >= 2) {
-    fromPlace = foundPlaces[0];
-    toPlace = foundPlaces[1];
-  } else if (foundPlaces.length === 1) {
-    toPlace = foundPlaces[0];
+  if (placeHits.length >= 2) {
+    fromPlace = placeHits[0].place;
+    toPlace = placeHits[1].place;
+  } else if (placeHits.length === 1) {
+    if (/থেকে|from/i.test(norm.slice(placeHits[0].index, placeHits[0].index + 24))) {
+      fromPlace = placeHits[0].place;
+    } else {
+      toPlace = placeHits[0].place;
+    }
   }
 
   // 5. Tickets count
   let tickets = 1;
-  const ticketNumMatch = norm.match(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|टिकट)/i);
+  const ticketNumMatch = norm.match(
+    /(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|জন|टिकट)/i,
+  );
   if (ticketNumMatch?.[1]) {
     tickets = Math.max(1, Number(ticketNumMatch[1]));
   } else {
     for (const [word, val] of Object.entries(NUMBER_WORDS)) {
-      const re = new RegExp(`(?:^|\\s)${word}\\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|टिकट)`, 'i');
-      if (re.test(norm)) {
+      const re = new RegExp(
+        `(?:^|\\s)${word}\\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\\s*টিকিট|টি\\s*টিকিট|टिकट)?(?=\\s|$|,)`,
+        'i',
+      );
+      if (
+        re.test(norm) &&
+        !new RegExp(`${word}\\s*(?:শ|শো|হাজার|তারিখ)`, 'i').test(norm)
+      ) {
         tickets = val;
         break;
       }
     }
   }
 
-  // 6. Total taka & cash received
+  // 6. Total taka & cash received (handles numeric + spoken Bengali hundreds/thousands)
   let totalTaka = 0;
-  const takaMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|रुपये|टका)/i);
+  const takaMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|টাকার|टका|रुपये)/i);
   if (takaMatch?.[1]) {
     totalTaka = Number(takaMatch[1]);
   } else {
-    // Look for largest standalone number >= 50 that isn't the coach number
+    for (const item of SPOKEN_AMOUNTS) {
+      if (item.pattern.test(norm)) {
+        totalTaka = item.value;
+        break;
+      }
+    }
+  }
+  if (totalTaka === 0) {
+    const coachDigits = matchedCoach.replace(/\D/g, '');
     const nums = Array.from(norm.matchAll(/\b(\d+)\b/g))
       .map((m) => Number(m[1]))
-      .filter((n) => n >= 50 && String(n) !== matchedCoach.replace(/\D/g, ''));
+      .filter((n) => n >= 100 && String(n) !== coachDigits);
     if (nums.length > 0) {
       totalTaka = Math.max(...nums);
     }
   }
 
-  const cashReceived = totalTaka;
+  let cashReceived = totalTaka;
+  const cashMatch = norm.match(
+    /(?:cash|নগদ|ক্যাশ|দিছে|দিয়েছে|দিয়েছে|পেলাম)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:নগদ|ক্যাশ|দিছে|দিয়েছে|দিয়েছে|পেলাম)/i,
+  );
+  if (cashMatch) {
+    const cVal = Number(cashMatch[1] || cashMatch[2]);
+    if (cVal > 0) cashReceived = cVal;
+  }
+
   let due = 0;
-  const dueMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:due|baki|বাকি|बाकी)/i);
-  if (dueMatch?.[1]) {
-    due = Number(dueMatch[1]) || 0;
+  const dueMatch = norm.match(
+    /(\d+(?:\.\d+)?)\s*(?:taka\s*)?(?:due|baki|বাকি|বাকী|ডিউ)|(?:due|baki|বাকি|বাকী|ডিউ)\s*(\d+(?:\.\d+)?)/i,
+  );
+  if (dueMatch) {
+    due = Number(dueMatch[1] || dueMatch[2]) || 0;
   }
 
   return {

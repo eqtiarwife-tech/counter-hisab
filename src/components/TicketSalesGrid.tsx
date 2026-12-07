@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
-import { formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
 import type { BusOperator, CommissionOverride, TicketSale } from '../types/ledger';
 import { ExcelComboboxCell } from './ExcelComboboxCell';
+import { ExcelDateCell } from './ExcelDateCell';
 
 interface TicketSalesGridProps {
   sales: TicketSale[];
@@ -316,32 +317,29 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   );
 
   return (
-    <section className="bg-white border border-slate-300 rounded-sm overflow-hidden">
-      <div className="px-3 py-2 bg-slate-100 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-slate-900">
+    <section className="bg-blue-100 border-2 border-blue-500 rounded-sm overflow-hidden">
+      <div className="px-3 py-2.5 bg-blue-600 text-white border-b border-blue-500 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-white">
           Ticket Sales Sheet
         </h2>
-        <span className="text-xs text-slate-600">
-          Tab = next cell · Enter = save &amp; go to new row · {sales.length} {sales.length === 1 ? 'entry' : 'entries'}
-        </span>
       </div>
 
-      <div className="overflow-x-auto excel-grid-scroll">
+      <div className="overflow-x-auto excel-grid-scroll bg-[#F5F9FF]">
         <table className="w-full border-collapse text-left min-w-[1160px]">
           <thead>
-            <tr className="bg-[#F1F5F9] border-b border-slate-300 text-[13px] font-semibold text-slate-800">
-              <th className="w-10 px-2 py-2 text-center border-r border-slate-300">#</th>
-              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Date of entry</th>
-              <th className="w-36 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Operator</th>
-              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Coach number</th>
-              <th className="w-36 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Travel date</th>
-              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">From</th>
-              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">To</th>
-              <th className="w-20 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Tickets</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Total taka</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Cash received</th>
-              <th className="w-24 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Due</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Commission</th>
+            <tr className="bg-blue-200 border-b border-blue-400 text-[13px] font-semibold text-blue-950">
+              <th className="w-10 px-2 py-2 text-center border-r border-blue-300">#</th>
+              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Date of entry</th>
+              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Operator</th>
+              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Coach number</th>
+              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Travel date</th>
+              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">From</th>
+              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">To</th>
+              <th className="w-20 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Tickets</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Total taka</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Cash received</th>
+              <th className="w-24 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Due</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Commission</th>
               <th className="w-12 px-2 py-2 text-center" aria-label="Actions"></th>
             </tr>
           </thead>
@@ -363,14 +361,14 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               return (
                 <tr
                   key={row.id}
-                  className="border-b border-slate-200 hover:bg-slate-50/80 h-10"
+                  className="bg-[#F5F9FF] border-b border-blue-200 hover:bg-blue-50 h-10"
                 >
-                  <td className="px-2 py-1 text-center text-xs text-slate-500 font-mono-num bg-slate-50 border-r border-slate-200">
+                  <td className="px-2 py-1 text-center text-xs font-semibold text-blue-950 font-mono-num bg-blue-100/50 border-r border-blue-200">
                     {idx + 1}
                   </td>
 
-                  <td className="px-2.5 py-1 text-[13px] text-slate-600 border-r border-slate-200 whitespace-nowrap font-mono-num">
-                    {row.entryDate}
+                  <td className="px-2.5 py-1 text-[13px] text-slate-900 border-r border-blue-200 whitespace-nowrap font-mono-num">
+                    {formatEntryTimeDisplay(row.entryDate)}
                   </td>
 
                   <td className="p-0 border-r border-slate-200 h-10">
@@ -409,27 +407,17 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
-                    <input
-                      ref={setCellRef(row.id, 'travelDate')}
-                      type="date"
+                  <td className="p-0 border-r border-blue-200 h-10">
+                    <ExcelDateCell
                       value={getRowFieldVal(row, 'travelDate')}
-                      aria-label="Travel date"
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      ariaLabel="Travel date"
+                      inputRef={setCellRef(row.id, 'travelDate')}
+                      onChange={(val) => {
                         setRowFieldDraft(row.id, 'travelDate', val);
-                        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-                          void commitExistingCell(row, 'travelDate', val);
-                        }
+                        void commitExistingCell(row, 'travelDate', val);
                       }}
-                      onBlur={() => void commitExistingCell(row, 'travelDate')}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void commitExistingRowAndMoveToNew(row);
-                        }
-                      }}
-                      className="w-full h-full px-2 py-1 text-[13px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                      onBlurCommit={(val) => void commitExistingCell(row, 'travelDate', val)}
+                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
                     />
                   </td>
 
@@ -467,7 +455,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'tickets')}
                       type="number"
@@ -483,11 +471,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'totalTaka')}
                       type="number"
@@ -503,11 +491,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'cashReceived')}
                       type="number"
@@ -523,12 +511,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
                   {/* Manual Due field */}
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'due')}
                       type="number"
@@ -543,13 +531,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
-                        liveDueNum > 0 ? 'text-red-700 font-semibold' : 'text-slate-800'
+                      className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
+                        liveDueNum > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
                       }`}
                     />
                   </td>
 
-                  <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-emerald-800 border-r border-slate-200 bg-slate-50/60">
+                  <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-blue-950 font-medium border-r border-blue-200 bg-blue-100/40">
                     {formatTaka(liveCommission)}
                   </td>
 
@@ -559,7 +547,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       onClick={() => void onDeleteSale(row.id)}
                       title="Delete row"
                       aria-label="Delete row"
-                      className="p-1.5 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                      className="p-1.5 text-slate-600 hover:text-red-600 rounded cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -569,12 +557,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
             })}
 
             {/* Always-ready empty entry row at the bottom */}
-            <tr className="bg-emerald-50/25 border-b border-slate-300 h-11">
-              <td className="px-2 py-1 text-center text-xs font-bold text-emerald-700 bg-emerald-50/60 border-r border-slate-300">
+            <tr className="bg-blue-100/55 border-b border-blue-300 h-11">
+              <td className="px-2 py-1 text-center text-xs font-bold text-blue-950 bg-blue-200/60 border-r border-blue-300">
                 +
               </td>
 
-              <td className="px-2.5 py-1 text-[13px] text-slate-400 border-r border-slate-300 whitespace-nowrap font-mono-num">
+              <td className="px-2.5 py-1 text-[13px] text-blue-950/80 font-medium border-r border-blue-300 whitespace-nowrap font-mono-num">
                 {savingNew ? 'Saving...' : 'Auto'}
               </td>
 
@@ -610,20 +598,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 />
               </td>
 
-              <td className="p-0 border-r border-slate-300 h-11">
-                <input
-                  ref={setCellRef('new', 'travelDate')}
-                  type="date"
+              <td className="p-0 border-r border-blue-300 h-11">
+                <ExcelDateCell
                   value={draft.travelDate}
-                  aria-label="New row travel date"
-                  onChange={(e) => updateDraft((d) => ({ ...d, travelDate: e.target.value }))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className="w-full h-full px-2 py-1 text-[13px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                  ariaLabel="New row travel date"
+                  inputRef={setCellRef('new', 'travelDate')}
+                  onChange={(val) => updateDraft((d) => ({ ...d, travelDate: val }))}
+                  onEnterRow={() => void commitDraftRow()}
                 />
               </td>
 
@@ -657,7 +638,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 />
               </td>
 
-              <td className="p-0 border-r border-slate-300 h-11">
+              <td className="p-0 border-r border-blue-300 h-11">
                 <input
                   ref={setCellRef('new', 'tickets')}
                   type="number"
@@ -673,11 +654,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 
-              <td className="p-0 border-r border-slate-300 h-11">
+              <td className="p-0 border-r border-blue-300 h-11">
                 <input
                   ref={setCellRef('new', 'totalTaka')}
                   type="number"
@@ -693,11 +674,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 
-              <td className="p-0 border-r border-slate-300 h-11">
+              <td className="p-0 border-r border-blue-300 h-11">
                 <input
                   ref={setCellRef('new', 'cashReceived')}
                   type="number"
@@ -713,12 +694,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 
               {/* Manual Due input (always starts at 0, never auto-calculated) */}
-              <td className="p-0 border-r border-slate-300 h-11">
+              <td className="p-0 border-r border-blue-300 h-11">
                 <input
                   ref={setCellRef('new', 'due')}
                   type="number"
@@ -732,13 +713,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
-                    Number(draft.due) > 0 ? 'text-red-700 font-semibold' : 'text-slate-800'
+                  className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
+                    Number(draft.due) > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
                   }`}
                 />
               </td>
 
-              <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-emerald-700 border-r border-slate-300 bg-slate-50/60">
+              <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-blue-950 font-medium border-r border-blue-300 bg-blue-100/50">
                 {formatTaka(draftCommission)}
               </td>
 
@@ -748,7 +729,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   onClick={() => void commitDraftRow()}
                   disabled={savingNew}
                   title="Save row (Enter)"
-                  className="px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 rounded cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer"
                 >
                   Save
                 </button>

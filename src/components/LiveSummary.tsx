@@ -68,79 +68,79 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
   const cashInHand = totalCashReceived - totalExpensesOut + totalTakenIn;
 
   return (
-    <section className="bg-white border border-slate-300 rounded-sm overflow-hidden">
-      <div className="px-3 py-2 bg-slate-100 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-slate-900">
+    <section className="bg-emerald-100 border-2 border-emerald-500 rounded-sm overflow-hidden">
+      <div className="px-3 py-2.5 bg-emerald-600 text-white border-b border-emerald-500 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-white">
           Live Summary (Today&apos;s Accounting)
         </h2>
-        <span className="text-xs text-slate-600">
+        <span className="text-xs text-emerald-100">
           Updates instantly · Excludes due amounts &amp; separate opening cash
         </span>
       </div>
 
       {/* Per-operator Excel breakdown table */}
-      <div className="overflow-x-auto excel-grid-scroll">
+      <div className="overflow-x-auto excel-grid-scroll bg-emerald-50">
         <table className="w-full border-collapse text-left min-w-[640px]">
           <thead>
-            <tr className="bg-[#F1F5F9] border-b border-slate-300 text-[13px] font-semibold text-slate-800">
-              <th className="px-3 py-2 border-r border-slate-300">Operator</th>
-              <th className="px-3 py-2 text-right border-r border-slate-300">Tickets Sold</th>
-              <th className="px-3 py-2 text-right border-r border-slate-300">Total Sales (৳)</th>
-              <th className="px-3 py-2 text-right border-r border-slate-300">Cash Received (৳)</th>
-              <th className="px-3 py-2 text-right border-r border-slate-300">Due (৳)</th>
+            <tr className="bg-emerald-200 border-b border-emerald-400 text-[13px] font-semibold text-emerald-950">
+              <th className="px-3 py-2 border-r border-emerald-300">Operator</th>
+              <th className="px-3 py-2 text-right border-r border-emerald-300">Tickets Sold</th>
+              <th className="px-3 py-2 text-right border-r border-emerald-300">Total Sales (৳)</th>
+              <th className="px-3 py-2 text-right border-r border-emerald-300">Cash Received (৳)</th>
+              <th className="px-3 py-2 text-right border-r border-emerald-300">Due (৳)</th>
               <th className="px-3 py-2 text-right">Commission (৳)</th>
             </tr>
           </thead>
           <tbody>
             {operatorRows.map((op) => (
-              <tr key={op.name} className="border-b border-slate-200 text-[14px]">
-                <td className="px-3 py-2 font-medium text-slate-900 border-r border-slate-200">
+              <tr key={op.name} className="bg-emerald-50 border-b border-emerald-200 text-[14px]">
+                <td className="px-3 py-2 font-medium text-slate-900 border-r border-emerald-200">
                   {op.name}
                 </td>
-                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-slate-200">
+                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-emerald-200">
                   {op.tickets}
                 </td>
-                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-slate-200">
+                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-emerald-200">
                   ৳{formatTaka(op.totalTaka)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-slate-200">
+                <td className="px-3 py-2 text-right font-mono-num text-slate-900 border-r border-emerald-200">
                   ৳{formatTaka(op.cashReceived)}
                 </td>
                 <td
-                  className={`px-3 py-2 text-right font-mono-num border-r border-slate-200 ${
-                    op.due > 0 ? 'text-red-700 font-semibold' : 'text-slate-600'
+                  className={`px-3 py-2 text-right font-mono-num border-r border-emerald-200 ${
+                    op.due > 0 ? 'text-red-700 font-semibold' : 'text-slate-700'
                   }`}
                 >
                   ৳{formatTaka(op.due)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono-num text-emerald-800">
+                <td className="px-3 py-2 text-right font-mono-num text-emerald-900 font-medium">
                   ৳{formatTaka(op.commission)}
                 </td>
               </tr>
             ))}
 
             {/* Grand Totals Row */}
-            <tr className="bg-slate-100 border-b border-slate-300 font-bold text-[14px]">
-              <td className="px-3 py-2.5 text-slate-900 border-r border-slate-300">
+            <tr className="bg-emerald-200/80 border-b border-emerald-400 font-bold text-[14px]">
+              <td className="px-3 py-2.5 text-emerald-950 border-r border-emerald-300">
                 Grand Total (All Operators)
               </td>
-              <td className="px-3 py-2.5 text-right font-mono-num text-slate-900 border-r border-slate-300">
+              <td className="px-3 py-2.5 text-right font-mono-num text-slate-950 border-r border-emerald-300">
                 {totalTickets}
               </td>
-              <td className="px-3 py-2.5 text-right font-mono-num text-slate-900 border-r border-slate-300">
+              <td className="px-3 py-2.5 text-right font-mono-num text-slate-950 border-r border-emerald-300">
                 ৳{formatTaka(totalSales)}
               </td>
-              <td className="px-3 py-2.5 text-right font-mono-num text-slate-900 border-r border-slate-300">
+              <td className="px-3 py-2.5 text-right font-mono-num text-slate-950 border-r border-emerald-300">
                 ৳{formatTaka(totalCashReceived)}
               </td>
               <td
-                className={`px-3 py-2.5 text-right font-mono-num border-r border-slate-300 ${
-                  totalDue > 0 ? 'text-red-700' : 'text-slate-900'
+                className={`px-3 py-2.5 text-right font-mono-num border-r border-emerald-300 ${
+                  totalDue > 0 ? 'text-red-700' : 'text-slate-950'
                 }`}
               >
                 ৳{formatTaka(totalDue)}
               </td>
-              <td className="px-3 py-2.5 text-right font-mono-num text-emerald-800">
+              <td className="px-3 py-2.5 text-right font-mono-num text-emerald-950">
                 ৳{formatTaka(totalCommission)}
               </td>
             </tr>
@@ -149,41 +149,41 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
       </div>
 
       {/* Cash Reconciliation Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-300 bg-slate-50">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-emerald-300 bg-emerald-100">
         <div className="px-4 py-3">
-          <div className="text-xs font-medium text-slate-600">Cash Received (Sales)</div>
-          <div className="text-lg font-bold font-mono-num text-slate-900 mt-0.5">
+          <div className="text-xs font-medium text-emerald-950">Cash Received (Sales)</div>
+          <div className="text-lg font-bold font-mono-num text-slate-950 mt-0.5">
             ৳{formatTaka(totalCashReceived)}
           </div>
         </div>
 
         <div className="px-4 py-3">
-          <div className="text-xs font-medium text-slate-600">Total Expenses</div>
+          <div className="text-xs font-medium text-emerald-950">Total Expenses</div>
           <div className="text-lg font-bold font-mono-num text-red-700 mt-0.5">
             - ৳{formatTaka(totalExpensesOut)}
           </div>
           {totalTakenIn > 0 && (
-            <div className="text-xs font-mono-num text-emerald-700 mt-0.5">
+            <div className="text-xs font-mono-num text-emerald-800 mt-0.5">
               + ৳{formatTaka(totalTakenIn)} taken from person
             </div>
           )}
         </div>
 
         <div className="px-4 py-3">
-          <div className="text-xs font-medium text-slate-600">Total Commission Earned</div>
-          <div className="text-lg font-bold font-mono-num text-emerald-800 mt-0.5">
+          <div className="text-xs font-medium text-emerald-950">Total Commission Earned</div>
+          <div className="text-lg font-bold font-mono-num text-emerald-900 mt-0.5">
             ৳{formatTaka(totalCommission)}
           </div>
         </div>
 
-        <div className="px-4 py-3 bg-emerald-50">
-          <div className="text-xs font-semibold text-emerald-900">
+        <div className="px-4 py-3 bg-green-300/80">
+          <div className="text-xs font-bold text-green-950">
             Cash in Hand Right Now
           </div>
-          <div className="text-xl font-bold font-mono-num text-emerald-900 mt-0.5">
+          <div className="text-xl font-extrabold font-mono-num text-green-950 mt-0.5">
             ৳{formatTaka(cashInHand)}
           </div>
-          <div className="text-[11px] text-emerald-800 mt-0.5">
+          <div className="text-[11px] text-green-900 mt-0.5">
             Sales cash minus expenses (no due, no opening cash)
           </div>
         </div>

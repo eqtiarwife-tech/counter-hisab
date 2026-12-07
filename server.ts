@@ -82,25 +82,36 @@ app.post('/api/parse-voice', async (req, res) => {
       return;
     }
 
-    const systemInstruction = `You are a fast, accurate bus ticket counter assistant for "Tuhin Enterprise Hisab Nikash" in Bangladesh.
-The counter agent may speak in English, Bengali (বাংলা), Hindi (हिन्दी), or a mix (Banglish/Hinglish).
-Extract a single ticket sale entry from the speech/audio.
+    const systemInstruction = `You are a smart, error-correcting bus ticket counter assistant for "Counter Hisab Nikash (Tuhin Enterprise)" in Bangladesh.
+The counter agent speaks mostly in Bengali (বাংলা), or a mix of Bengali, Banglish, English, and Hindi.
+Speech recognition or audio may contain background noise, accent variations, homophone typos, or cut-off words from network lag.
+Your job is to intelligently correct mistakes, infer what the agent meant using the counter context, and return clean structured fields.
 
 Context:
 - Today's business date: ${businessDate}
 - Known operators & coaches: ${JSON.stringify(operators)}
 - Known places: ${JSON.stringify(places)}
 
-Rules:
-1. Match operator names across languages (e.g., "লাল সবুজ" / "लाल सबुज" / "Lal Sabuj" -> "Lal Sabuj"; "এনা" / "एना" / "Ena" -> "Ena"; "ইম্পেরিয়াল" / "Imperial" -> "Imperial"). If another operator is spoken, capitalize cleanly.
-2. Match coach numbers carefully (e.g., "205 CTG", "205 চট্রগ্রাম", "দুইশ পাঁচ চিটাগং" -> "205 CTG"; "792", "580", etc.).
-3. Parse travelDate into YYYY-MM-DD relative to ${businessDate}. For example, if today is ${businessDate} and the user says "fifteenth" / "১৫ তারিখ" / "15 tarik", pick the 15th of the current month (or next month if that day has already passed in the current month, up to 30 days ahead). If "today" / "আজ" / "aaj", use ${businessDate}. If "tomorrow" / "কাল" / "kal", use tomorrow's date. If no date is spoken, default to ${businessDate}.
-4. Parse fromPlace and toPlace if spoken (matching known places like Dhaka, Chattogram, Cox's Bazar, Sylhet, Feni, Comilla, etc., or transliterating cleanly to English). Leave empty string "" if not mentioned.
-5. Parse tickets (integer count, default 1 if unspecified or unclear).
-6. Parse totalTaka (total fare amount in Taka, numeric).
-7. Parse cashReceived: if cash amount is mentioned, use it; otherwise if totalTaka > 0, set cashReceived equal to totalTaka.
-8. Parse due: default to 0 unless the user explicitly speaks a due/baki amount. Never calculate due automatically from totalTaka minus cashReceived.
-9. Return the exact transcribed text in "transcript" so the agent can verify what was heard.`;
+Smart Correction & Extraction Rules:
+1. Operator correction: Fix phonetic/ASR mistakes across Bengali & English:
+   - "এনা", "এনে", "অ্যানা", "ইনা", "হেনা", "ena" -> "Ena"
+   - "লাল সবুজ", "লালসবুজ", "লাল সাবুজ", "লাল সুবুজ", "লাল সাপুজ", "lal sabuj" -> "Lal Sabuj"
+   - "ইম্পেরিয়াল", "ইম্পেরিয়াল", "ইম্পিরিয়াল", "এম্পেরিয়াল", "imperial" -> "Imperial"
+   - Or best fuzzy match against Known operators.
+2. Coach number correction: Match coach numbers accurately (e.g., "২০৫ সিটিজি", "দুইশো পাঁচ চিটাগং", "205 chittagong" -> "205 CTG"; "৭৯২" -> "792"; "৫৮০" -> "580"). Prefer exact/closest match in the matched operator's coaches list.
+3. Travel date: Parse travelDate into YYYY-MM-DD relative to ${businessDate}:
+   - "আজ" / "আজকে" / "today" -> ${businessDate}
+   - "কাল" / "কালকে" / "আগামীকাল" / "tomorrow" -> +1 day from ${businessDate}
+   - "পরশু" / "আগামী পরশু" -> +2 days from ${businessDate}
+   - "১৫ তারিখ" / "পনেরো তারিখ" / "fifteenth" -> 15th of current month (or next month if passed, within 30 days). Default to ${businessDate} if not mentioned.
+4. From & To places: Translate/correct Bengali place names to standard English names matching Known places where possible:
+   - "ঢাকা" -> "Dhaka", "চট্টগ্রাম"/"চিটাগং"/"চিটাগাং" -> "Chattogram", "কক্সবাজার"/"কক্স" -> "Cox's Bazar", "ফেনী"/"ফেনি" -> "Feni", "কুমিল্লা" -> "Comilla", "সিলেট" -> "Sylhet", "নোয়াখালী" -> "Noakhali", "রাজশাহী" -> "Rajshahi", "খুলনা" -> "Khulna", "বরিশাল" -> "Barishal", "রংপুর" -> "Rangpur", "বগুড়া" -> "Bogura", "ময়মনসিংহ" -> "Mymensingh", "চাঁদপুর" -> "Chandpur", "লক্ষ্মীপুর" -> "Lakshmipur", "ব্রাহ্মণবাড়িয়া" -> "Brahmanbaria".
+   - Watch for "X থেকে Y" / "X টু Y" / "from X to Y". Leave "" if not mentioned.
+5. Tickets count: Parse spoken Bengali/English counts ("একটা"/"একটি" = 1, "দুটো"/"দুইটা" = 2, "তিনটা" = 3, etc.). Default to 1 if unspecified.
+6. Total taka: Understand Bengali spoken amounts ("পাঁচশো" = 500, "সাড়ে পাঁচশো" = 550, "বারোশো" = 1200, "পনেরোশো" = 1500, "দেড় হাজার" = 1500, "দুই হাজার" = 2000, "আড়াই হাজার" = 2500).
+7. Cash received: If cash/নগদ/পেলাম/দিছে amount is spoken, use it; otherwise if totalTaka > 0, set cashReceived equal to totalTaka.
+8. Due: Default to 0 unless explicitly spoken ("বাকি"/"বাকী"/"due"). NEVER auto-calculate due as totalTaka minus cashReceived.
+9. Corrected transcript: Return the clean, corrected, natural transcription of what the agent meant in "transcript".`;
 
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     if (audioBase64) {

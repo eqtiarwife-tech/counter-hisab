@@ -34,13 +34,62 @@ export function formatDisplayDate(yyyyMmDd: string): string {
 }
 
 export function formatEntryTimestamp(now: Date = new Date()): string {
-  const day = String(now.getDate()).padStart(2, '0');
-  const month = now.toLocaleDateString('en-GB', { month: 'short' });
   const hours = now.getHours();
   const mins = String(now.getMinutes()).padStart(2, '0');
   const ampm = hours >= 12 ? 'PM' : 'AM';
   const h12 = hours % 12 || 12;
-  return `${day} ${month}, ${h12}:${mins} ${ampm}`;
+  return `${h12}:${mins} ${ampm}`;
+}
+
+export function formatEntryTimeDisplay(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const commaIdx = trimmed.lastIndexOf(',');
+  if (commaIdx >= 0) {
+    return trimmed.slice(commaIdx + 1).trim();
+  }
+  return trimmed;
+}
+
+export function formatDmyDate(yyyyMmDd: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((yyyyMmDd || '').trim());
+  if (!match) return yyyyMmDd || '';
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function parseDmyToYyyyMmDd(input: string): string | null {
+  const clean = input.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const match = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/.exec(clean);
+  if (!match) return null;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  let year = Number(match[3]);
+  if (year < 100) year += 2000;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const dt = new Date(year, month - 1, day);
+  if (
+    dt.getFullYear() !== year ||
+    dt.getMonth() !== month - 1 ||
+    dt.getDate() !== day
+  ) {
+    return null;
+  }
+  return formatYyyyMmDd(dt);
+}
+
+export function formatRolloverCountdown(now: Date = new Date()): string {
+  const target = new Date(now);
+  target.setHours(2, 0, 0, 0);
+  if (now.getTime() >= target.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  const diffMs = Math.max(0, target.getTime() - now.getTime());
+  const totalSecs = Math.floor(diffMs / 1000);
+  const h = Math.floor(totalSecs / 3600);
+  const m = Math.floor((totalSecs % 3600) / 60);
+  const s = totalSecs % 60;
+  return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
 
 export function formatTaka(amount: number): string {
