@@ -34,8 +34,10 @@ interface DraftRow {
   tickets: string;
   totalTaka: string;
   cashReceived: string;
-  due: string;
 }
+
+const calculateDue = (totalTaka: number, cashReceived: number): number =>
+  cashReceived > 0 ? Math.max(0, totalTaka - cashReceived) : 0;
 
 const EDITABLE_COLS = [
   'operator',
@@ -75,7 +77,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     tickets: '',
     totalTaka: '',
     cashReceived: '',
-    due: '0',
   });
 
   const [draft, setDraft] = useState<DraftRow>(() => makeEmptyDraft());
@@ -137,7 +138,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const ticketsNum = Number(d.tickets) || 0;
     const totalNum = Number(d.totalTaka) || 0;
     const cashNum = d.cashReceived === '' ? 0 : Number(d.cashReceived) || 0;
-    const dueNum = d.due === '' ? 0 : Number(d.due) || 0;
+    const dueNum = calculateDue(totalNum, cashNum);
 
     if (
       !d.operator.trim() ||
@@ -191,7 +192,16 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     if (col === 'tickets') return String(row.tickets);
     if (col === 'totalTaka') return String(row.totalTaka);
     if (col === 'cashReceived') return String(row.cashReceived);
-    if (col === 'due') return String(row.due);
+    if (col === 'due') {
+      const edits = editingValues[row.id];
+      const total = edits?.totalTaka === undefined
+        ? row.totalTaka
+        : Math.max(0, Number(edits.totalTaka) || 0);
+      const cash = edits?.cashReceived === undefined
+        ? row.cashReceived
+        : Math.max(0, Number(edits.cashReceived) || 0);
+      return cash > 0 ? String(calculateDue(total, cash)) : '';
+    }
     return String(row[col] ?? '');
   };
 
@@ -201,7 +211,16 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     if (col === 'tickets') return String(row.tickets);
     if (col === 'totalTaka') return String(row.totalTaka);
     if (col === 'cashReceived') return String(row.cashReceived);
-    if (col === 'due') return String(row.due);
+    if (col === 'due') {
+      const edits = editingRef.current[row.id];
+      const total = edits?.totalTaka === undefined
+        ? row.totalTaka
+        : Math.max(0, Number(edits.totalTaka) || 0);
+      const cash = edits?.cashReceived === undefined
+        ? row.cashReceived
+        : Math.max(0, Number(edits.cashReceived) || 0);
+      return cash > 0 ? String(calculateDue(total, cash)) : '';
+    }
     return String(row[col] ?? '');
   };
 
@@ -242,7 +261,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const nextTickets = col === 'tickets' ? Math.max(0, Number(rawVal) || 0) : row.tickets;
     const nextTotal = col === 'totalTaka' ? Math.max(0, Number(rawVal) || 0) : row.totalTaka;
     const nextCash = col === 'cashReceived' ? Math.max(0, Number(rawVal) || 0) : row.cashReceived;
-    const nextDue = col === 'due' ? (Number(rawVal) || 0) : row.due;
+    const nextDue = calculateDue(nextTotal, nextCash);
 
     const patch: Partial<TicketSale> = {};
     if (col === 'operator' && nextOperator !== row.operator) patch.operator = nextOperator;
@@ -253,7 +272,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     if (col === 'tickets' && nextTickets !== row.tickets) patch.tickets = nextTickets;
     if (col === 'totalTaka' && nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
     if (col === 'cashReceived' && nextCash !== row.cashReceived) patch.cashReceived = nextCash;
-    if (col === 'due' && nextDue !== row.due) patch.due = nextDue;
+    if (
+      (col === 'totalTaka' || col === 'cashReceived') &&
+      nextDue !== row.due
+    ) {
+      patch.due = nextDue;
+    }
 
     if (Object.keys(patch).length === 0) return;
 
@@ -285,8 +309,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         pending.cashReceived !== undefined
           ? Math.max(0, Number(pending.cashReceived) || 0)
           : row.cashReceived;
-      const nextDue =
-        pending.due !== undefined ? Number(pending.due) || 0 : row.due;
+      const nextDue = calculateDue(nextTotal, nextCash);
 
       clearRowFieldDraft(row.id);
 
@@ -299,7 +322,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       if (nextTickets !== row.tickets) patch.tickets = nextTickets;
       if (nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
       if (nextCash !== row.cashReceived) patch.cashReceived = nextCash;
-      if (nextDue !== row.due) patch.due = nextDue;
+      if (
+        (pending.totalTaka !== undefined || pending.cashReceived !== undefined) &&
+        nextDue !== row.due
+      ) {
+        patch.due = nextDue;
+      }
 
       if (Object.keys(patch).length > 0) {
         patch.commission = calculateRowCommission(
@@ -316,6 +344,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   };
 
   const draftTickets = Number(draft.tickets) || 0;
+  const draftTotal = Number(draft.totalTaka) || 0;
+  const draftCash = Number(draft.cashReceived) || 0;
+  const draftDue = draftCash > 0 ? String(calculateDue(draftTotal, draftCash)) : '';
   const draftCommission = calculateRowCommission(
     draftTickets,
     draft.operator,
@@ -619,16 +650,16 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-blue-950 mb-1">
-                Due (Manual)
+                Due
               </label>
               <input
                 type="number"
                 inputMode="numeric"
-                value={draft.due}
+                value={draftDue}
                 onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => updateDraft((d) => ({ ...d, due: e.target.value }))}
+                readOnly
                 className={`w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600 ${
-                  Number(draft.due) > 0 ? 'text-red-700' : 'text-slate-950'
+                  Number(draftDue) > 0 ? 'text-red-700' : 'text-slate-950'
                 }`}
               />
             </div>
@@ -842,13 +873,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Due (Manual)</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Due</label>
                   <input
                     type="number"
                     inputMode="numeric"
                     value={getRowFieldVal(row, 'due')}
                     onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => setRowFieldDraft(row.id, 'due', e.target.value)}
+                    readOnly
                     onBlur={() => void commitExistingCell(row, 'due')}
                     className={`w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600 ${
                       liveDueNum > 0 ? 'text-red-700' : 'text-slate-950'
@@ -1058,7 +1089,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     />
                   </td>
 
-                  {/* Manual Due field */}
                   <td className="p-0 border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'due')}
@@ -1066,7 +1096,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       value={getRowFieldVal(row, 'due')}
                       aria-label="Due"
                       onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => setRowFieldDraft(row.id, 'due', e.target.value)}
+                      readOnly
                       onBlur={() => void commitExistingCell(row, 'due')}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
@@ -1241,15 +1271,14 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 />
               </td>
 
-              {/* Manual Due input (always starts at 0, never auto-calculated) */}
               <td className="p-0 border-r border-blue-300 h-11">
                 <input
                   ref={setCellRef('new', 'due')}
                   type="number"
-                  value={draft.due}
+                  value={draftDue}
                   aria-label="New row due"
                   onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => updateDraft((d) => ({ ...d, due: e.target.value }))}
+                  readOnly
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -1257,7 +1286,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     }
                   }}
                   className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
-                    Number(draft.due) > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
+                    Number(draftDue) > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
                   }`}
                 />
               </td>
