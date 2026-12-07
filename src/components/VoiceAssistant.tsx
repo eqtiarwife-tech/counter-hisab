@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Mic, MicOff, Sparkles, Square, Volume2, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Loader2,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
 import { formatEntryTimestamp, formatTaka } from '../lib/businessDay';
 import { fallbackParseVoiceTranscript } from '../lib/voiceFallbackParser';
@@ -21,6 +32,7 @@ interface VoiceAssistantProps {
   overrides: CommissionOverride[];
   places: string[];
   hintKind?: VoiceEntryKind;
+  onAutoSavedSection?: (kind: VoiceEntryKind) => void;
   onConfirmSave: (
     sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
   ) => Promise<void>;
@@ -58,12 +70,135 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
+function downsampleTo16k(input: Float32Array, inputRate: number): Int16Array {
+  if (inputRate === 16000) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+  const ratio = inputRate / 16000;
+  const newLength = Math.max(1, Math.round(input.length / ratio));
+  const out = new Int16Array(newLength);
+  for (let i = 0; i < newLength; i += 1) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[idx] ?? 0;
+    const s1 = input[Math.min(idx + 1, input.length - 1)] ?? s0;
+    const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  return out;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
+
+function int16ToBase64(pcm: Int16Array): string {
+  return uint8ToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+}
+
+function encodeWav16kBase64(chunks: Int16Array[]): string {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+  if (totalSamples === 0) return '';
+
+  const dataByteLength = totalSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, 16000, true); // sample rate
+  view.setUint32(28, 32000, true); // byte rate (16000 * 1 * 2)
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i += 1) {
+      view.setInt16(offset, chunk[i], true);
+      offset += 2;
+    }
+  }
+
+  return uint8ToBase64(new Uint8Array(buffer));
+}
+
+function mergeLiveSegments(existingFinal: string, incoming: string, isFinal: boolean): {
+  nextFinal: string;
+  nextInterim: string;
+} {
+  const clean = incoming.trim();
+  if (!clean) {
+    return { nextFinal: existingFinal, nextInterim: '' };
+  }
+  if (!isFinal) {
+    if (existingFinal && clean.startsWith(existingFinal)) {
+      return { nextFinal: existingFinal, nextInterim: clean.slice(existingFinal.length).trim() };
+    }
+    return { nextFinal: existingFinal, nextInterim: clean };
+  }
+  if (!existingFinal) {
+    return { nextFinal: clean, nextInterim: '' };
+  }
+  if (clean.startsWith(existingFinal)) {
+    return { nextFinal: clean, nextInterim: '' };
+  }
+  if (existingFinal.endsWith(clean)) {
+    return { nextFinal: existingFinal, nextInterim: '' };
+  }
+  return { nextFinal: `${existingFinal} ${clean}`.trim(), nextInterim: '' };
+}
+
+function hasSaveableContent(entry: ParsedVoiceSale): boolean {
+  const kind: VoiceEntryKind = entry.entryKind || 'sale';
+  if (kind === 'expense') {
+    const amt = Number(entry.amount ?? entry.totalTaka) || 0;
+    return amt > 0 || Boolean((entry.reason || '').trim() || (entry.personName || '').trim());
+  }
+  if (kind === 'bikash') {
+    const amt = Number(entry.amount ?? entry.totalTaka) || 0;
+    return amt > 0 || Boolean((entry.bikashNote || '').trim());
+  }
+  return (
+    (Number(entry.totalTaka) || 0) > 0 ||
+    (Number(entry.cashReceived) || 0) > 0 ||
+    (Number(entry.due) || 0) > 0 ||
+    Boolean((entry.coachNumber || '').trim() || (entry.fromPlace || '').trim() || (entry.toPlace || '').trim())
+  );
+}
+
 export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   businessDate,
   operators,
   overrides,
   places,
   hintKind = 'sale',
+  onAutoSavedSection,
   onConfirmSave,
   onSaveExpense,
   onSaveBikash,
@@ -120,22 +255,62 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   const [parsing, setParsing] = useState(false);
   const [aiCorrected, setAiCorrected] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [silenceProgress, setSilenceProgress] = useState(0);
+  const [speechDetected, setSpeechDetected] = useState(false);
   const [manualPhrase, setManualPhrase] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [autoSavedBanner, setAutoSavedBanner] = useState('');
   const [draft, setDraft] = useState<ParsedVoiceSale>(() => makeEmptyDraft());
   const [saving, setSaving] = useState(false);
 
+  // Latest props ref so real-time callbacks never read stale closures
+  const configRef = useRef({
+    businessDate,
+    operators,
+    overrides,
+    places,
+    hintKind,
+    lang,
+    onAutoSavedSection,
+  });
+  configRef.current = {
+    businessDate,
+    operators,
+    overrides,
+    places,
+    hintKind,
+    lang,
+    onAutoSavedSection,
+  };
+
+  // Live capture & VAD refs
+  const listeningRef = useRef(false);
+  const finalizingRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const levelRafRef = useRef<number | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const debounceTimerRef = useRef<number | null>(null);
-  const latestTranscriptRef = useRef<string>('');
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const liveWsRef = useRef<WebSocket | null>(null);
+  const wsReadyRef = useRef(false);
+  const pendingWsAudioRef = useRef<string[]>([]);
+  const wsFallbackTimerRef = useRef<number | null>(null);
+  const vadTimerRef = useRef<number | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
+
+  const pcmChunksRef = useRef<Int16Array[]>([]);
+  const wsFinalTextRef = useRef('');
+  const wsInterimTextRef = useRef('');
+  const latestTranscriptRef = useRef('');
+  const speechDetectedRef = useRef(false);
+  const loudFramesRef = useRef(0);
+  const ambientRmsRef = useRef(0.008);
+  const recordingStartAtRef = useRef(0);
+  const lastSpeechAtRef = useRef(0);
   const requestSeqRef = useRef(0);
-  const userStoppedRef = useRef(false);
-  const stopListeningRef = useRef<() => void>(() => {});
+
+  const stopAndFinalizeRef = useRef<
+    (opts?: { autoSave?: boolean; noSpeechTimeout?: boolean }) => Promise<void>
+  >(async () => {});
 
   useEffect(() => {
     const onResize = () => {
@@ -152,10 +327,56 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const clearAutoCloseTimer = () => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+  };
+
   const cleanupAudioHardware = () => {
-    if (levelRafRef.current !== null) {
-      cancelAnimationFrame(levelRafRef.current);
-      levelRafRef.current = null;
+    if (wsFallbackTimerRef.current !== null) {
+      window.clearTimeout(wsFallbackTimerRef.current);
+      wsFallbackTimerRef.current = null;
+    }
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    if (liveWsRef.current) {
+      try {
+        liveWsRef.current.onopen = null;
+        liveWsRef.current.onmessage = null;
+        liveWsRef.current.onerror = null;
+        liveWsRef.current.onclose = null;
+        liveWsRef.current.close();
+      } catch {
+        // ignore
+      }
+      liveWsRef.current = null;
+    }
+    wsReadyRef.current = false;
+    pendingWsAudioRef.current = [];
+
+    if (processorRef.current) {
+      try {
+        processorRef.current.onaudioprocess = null;
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      processorRef.current = null;
     }
     if (audioCtxRef.current) {
       void audioCtxRef.current.close().catch(() => {});
@@ -166,11 +387,12 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       mediaStreamRef.current = null;
     }
     setMicLevel(0);
+    setSilenceProgress(0);
   };
 
   useEffect(() => {
     return () => {
-      if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
+      clearAutoCloseTimer();
       cleanupAudioHardware();
     };
   }, []);
@@ -179,7 +401,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   useEffect(() => {
     if (!listening) return;
     const handleMouseScroll = () => {
-      stopListeningRef.current();
+      void stopAndFinalizeRef.current({ autoSave: false });
     };
     window.addEventListener('wheel', handleMouseScroll, { passive: true });
     window.addEventListener('scroll', handleMouseScroll, { passive: true });
@@ -216,50 +438,105 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     });
   };
 
-  const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    const wasMoved = dragState.current.moved;
-    dragState.current.dragging = false;
-    if (!wasMoved) {
-      setDraft((prev) => (prev.transcript ? prev : makeEmptyDraft(hintKind)));
-      setModalOpen(true);
-      setErrorMsg('');
+  const persistEntry = async (entry: ParsedVoiceSale): Promise<VoiceEntryKind> => {
+    const cfg = configRef.current;
+    const kind: VoiceEntryKind = entry.entryKind || 'sale';
+
+    if (kind === 'expense' && onSaveExpense) {
+      const amt = Math.max(0, Number(entry.amount ?? entry.totalTaka) || 0);
+      await onSaveExpense({
+        businessDate: cfg.businessDate,
+        entryType: (entry.expenseType || 'expense') as ExpenseEntryType,
+        personName: (entry.personName || '').trim(),
+        reason: (entry.reason || entry.transcript || '').trim(),
+        amount: amt,
+      });
+    } else if (kind === 'bikash' && onSaveBikash) {
+      const amt = Math.max(0, Number(entry.amount ?? entry.totalTaka) || 0);
+      await onSaveBikash({
+        businessDate: cfg.businessDate,
+        entryTime: formatEntryTimestamp(new Date()),
+        note: (entry.bikashNote || entry.transcript || '').trim(),
+        amount: amt,
+      });
+    } else {
+      const tickets = Math.max(0, Number(entry.tickets) || 0);
+      const totalTaka = Math.max(0, Number(entry.totalTaka) || 0);
+      const cashReceived = Math.max(0, Number(entry.cashReceived) || 0);
+      const due = Number(entry.due) || 0;
+      const commission = calculateRowCommission(
+        tickets,
+        entry.operator,
+        entry.coachNumber,
+        cfg.operators,
+        cfg.overrides,
+      );
+
+      await onConfirmSave({
+        businessDate: cfg.businessDate,
+        entryDate: formatEntryTimestamp(new Date()),
+        operator: entry.operator.trim() || cfg.operators[0]?.name || 'Ena',
+        coachNumber: entry.coachNumber.trim(),
+        travelDate: entry.travelDate || cfg.businessDate,
+        fromPlace: entry.fromPlace.trim(),
+        toPlace: entry.toPlace.trim(),
+        tickets,
+        totalTaka,
+        cashReceived,
+        due,
+        commission,
+      });
     }
+
+    return kind;
   };
 
-  const parseWithServerOrFallback = async (
-    payload: {
-      transcript?: string;
-      audioBase64?: string;
-      mimeType?: string;
-    },
-    silentIfFallback = false,
-  ) => {
-    const seq = ++requestSeqRef.current;
+  const applyLiveTranscriptText = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    latestTranscriptRef.current = clean;
+    setManualPhrase(clean);
+    setAiCorrected(false);
 
-    // Immediate local live preview if transcript is available
+    const cfg = configRef.current;
+    const liveParsed = fallbackParseVoiceTranscript(
+      clean,
+      cfg.businessDate,
+      cfg.operators,
+      cfg.places,
+      cfg.hintKind,
+    );
+    setDraft(liveParsed);
+  };
+
+  const parseWithServerOrFallback = async (payload: {
+    transcript?: string;
+    audioBase64?: string;
+    mimeType?: string;
+  }): Promise<ParsedVoiceSale | null> => {
+    const seq = ++requestSeqRef.current;
+    const cfg = configRef.current;
+
+    let localFallback: ParsedVoiceSale | null = null;
     if (payload.transcript) {
-      const localParsed = fallbackParseVoiceTranscript(
+      localFallback = fallbackParseVoiceTranscript(
         payload.transcript,
-        businessDate,
-        operators,
-        places,
-        hintKind,
+        cfg.businessDate,
+        cfg.operators,
+        cfg.places,
+        cfg.hintKind,
       );
-      setDraft((prev) => ({
-        ...localParsed,
-        entryKind: prev.transcript && prev.entryKind && !payload.audioBase64 ? localParsed.entryKind : localParsed.entryKind,
-      }));
+      setDraft(localFallback);
     }
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(
       () => controller.abort(),
-      payload.audioBase64 ? 20_000 : 12_000,
+      payload.audioBase64 ? 22_000 : 12_000,
     );
 
     setParsing(true);
-    if (!silentIfFallback) setErrorMsg('');
+    setErrorMsg('');
 
     try {
       const resp = await fetch('/api/parse-voice', {
@@ -268,325 +545,414 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         signal: controller.signal,
         body: JSON.stringify({
           ...payload,
-          hintKind,
-          businessDate,
-          operators: operators.map((o) => ({ name: o.name, coaches: o.coaches })),
-          places,
+          hintKind: cfg.hintKind,
+          businessDate: cfg.businessDate,
+          operators: cfg.operators.map((o) => ({ name: o.name, coaches: o.coaches })),
+          places: cfg.places,
         }),
       });
 
-      if (seq !== requestSeqRef.current && !payload.audioBase64) {
+      if (resp.ok) {
+        const data = (await resp.json()) as { parsed?: ParsedVoiceSale };
+        if (data.parsed && (seq === requestSeqRef.current || Boolean(payload.audioBase64))) {
+          const finalParsed: ParsedVoiceSale = {
+            ...data.parsed,
+            entryKind: data.parsed.entryKind || cfg.hintKind || 'sale',
+          };
+          setDraft(finalParsed);
+          if (finalParsed.transcript) {
+            latestTranscriptRef.current = finalParsed.transcript;
+            setManualPhrase(finalParsed.transcript);
+          }
+          setAiCorrected(true);
+          return finalParsed;
+        }
+      }
+
+      // If server parse failed/unavailable but we have local transcript, keep local parsed fields cleanly
+      if (localFallback) {
+        return localFallback;
+      }
+
+      if (payload.audioBase64) {
+        setErrorMsg("Didn't catch clear words — tap Speak Again or type your entry below.");
+      }
+      return null;
+    } catch {
+      if (localFallback) {
+        return localFallback;
+      }
+      if (payload.audioBase64) {
+        setErrorMsg("Network slowed down — tap Speak Again or type your entry below.");
+      }
+      return null;
+    } finally {
+      window.clearTimeout(timeoutId);
+      setParsing(false);
+    }
+  };
+
+  const stopAndFinalize = async (opts?: { autoSave?: boolean; noSpeechTimeout?: boolean }) => {
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    const autoSave = opts?.autoSave ?? true;
+    const noSpeechTimeout = opts?.noSpeechTimeout ?? false;
+
+    try {
+      listeningRef.current = false;
+      setListening(false);
+
+      const capturedPcm = [...pcmChunksRef.current];
+      const capturedTranscript = latestTranscriptRef.current.trim();
+      const heardVoice = speechDetectedRef.current || capturedTranscript.length > 0;
+
+      cleanupAudioHardware();
+
+      if (noSpeechTimeout && !heardVoice) {
+        setErrorMsg("Didn't hear any speech — tap Speak Again whenever ready.");
         return;
       }
 
-      if (resp.ok) {
-        const data = (await resp.json()) as { parsed?: ParsedVoiceSale };
-        if (data.parsed) {
-          setDraft({
-            ...data.parsed,
-            entryKind: data.parsed.entryKind || 'sale',
-          });
-          if (data.parsed.transcript) {
-            setManualPhrase(data.parsed.transcript);
-          }
-          setAiCorrected(true);
+      if (!heardVoice && capturedPcm.length < 6) {
+        return;
+      }
+
+      const audioBase64 = capturedPcm.length >= 4 ? encodeWav16kBase64(capturedPcm) : '';
+      if (!audioBase64 && !capturedTranscript) {
+        return;
+      }
+
+      const resolved = await parseWithServerOrFallback({
+        audioBase64: audioBase64 || undefined,
+        mimeType: audioBase64 ? 'audio/wav' : undefined,
+        transcript: capturedTranscript || undefined,
+      });
+
+      if (!resolved) {
+        return;
+      }
+
+      if (autoSave) {
+        if (!hasSaveableContent(resolved)) {
+          setErrorMsg('Captured your words — please add or confirm the amount, then tap Save.');
           return;
         }
-      }
 
-      if (!payload.transcript && payload.audioBase64) {
-        const errData = await resp.json().catch(() => ({}));
-        setErrorMsg(
-          (errData as { error?: string }).error ||
-            'Could not parse audio. Please try speaking again or type the phrase below.',
-        );
-      }
-    } catch {
-      if (!payload.transcript && !silentIfFallback) {
-        setErrorMsg('Network lag interrupted audio upload. Local values kept—try again or edit below.');
+        setSaving(true);
+        try {
+          const savedKind = await persistEntry(resolved);
+          configRef.current.onAutoSavedSection?.(savedKind);
+          const sectionLabel =
+            savedKind === 'expense'
+              ? 'Expenses & Person Ledger'
+              : savedKind === 'bikash'
+                ? 'Bikash'
+                : 'Ticket Sales';
+          setAutoSavedBanner(`Auto-saved to ${sectionLabel}!`);
+          setErrorMsg('');
+
+          clearAutoCloseTimer();
+          autoCloseTimerRef.current = window.setTimeout(() => {
+            setDraft(makeEmptyDraft(configRef.current.hintKind));
+            setManualPhrase('');
+            setAiCorrected(false);
+            setAutoSavedBanner('');
+            latestTranscriptRef.current = '';
+            setModalOpen(false);
+          }, 1800);
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Failed to save entry automatically.',
+          );
+        } finally {
+          setSaving(false);
+        }
       }
     } finally {
-      window.clearTimeout(timeoutId);
-      if (seq === requestSeqRef.current || payload.audioBase64) {
-        setParsing(false);
-      }
+      finalizingRef.current = false;
     }
   };
 
-  const blobToBase64 = (blob: Blob): Promise<string> =>
-    new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const dataUrl = String(reader.result || '');
-        resolve(dataUrl.split(',')[1] || '');
-      };
-      reader.readAsDataURL(blob);
-    });
+  stopAndFinalizeRef.current = stopAndFinalize;
 
-  const startLiveAudioCapture = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      mediaStreamRef.current = stream;
-
-      // Live audio level meter
-      try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          audioCtxRef.current = ctx;
-          const src = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          src.connect(analyser);
-          const buf = new Uint8Array(analyser.frequencyBinCount);
-          const tick = () => {
-            if (!audioCtxRef.current) return;
-            analyser.getByteFrequencyData(buf);
-            let sum = 0;
-            for (let i = 0; i < buf.length; i += 1) sum += buf[i];
-            const avg = Math.min(100, Math.round((sum / buf.length / 128) * 100));
-            setMicLevel(avg);
-            levelRafRef.current = requestAnimationFrame(tick);
-          };
-          tick();
-        }
-      } catch {
-        // level meter is optional
-      }
-
-      if (typeof MediaRecorder !== 'undefined') {
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-        audioChunksRef.current = [];
-
-        recorder.ondataavailable = (e) => {
-          if (e.data.size > 0) audioChunksRef.current.push(e.data);
-        };
-
-        recorder.onstop = async () => {
-          const chunks = [...audioChunksRef.current];
-          const mime = recorder.mimeType || 'audio/webm';
-          cleanupAudioHardware();
-          if (chunks.length === 0) return;
-          const blob = new Blob(chunks, { type: mime });
-          if (blob.size < 600) return;
-
-          const base64 = await blobToBase64(blob);
-          if (base64) {
-            // Send real recorded audio + live ASR text to Gemini so background noise & ASR errors are fixed
-            await parseWithServerOrFallback(
-              {
-                audioBase64: base64,
-                mimeType: blob.type || 'audio/webm',
-                transcript: latestTranscriptRef.current.trim() || undefined,
-              },
-              Boolean(latestTranscriptRef.current.trim()),
-            );
-          }
-        };
-
-        recorder.start(1000);
-        return true;
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const stopListening = () => {
-    userStoppedRef.current = true;
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-      recognitionRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    } else {
-      cleanupAudioHardware();
-    }
-    setListening(false);
-  };
-
-  stopListeningRef.current = stopListening;
-
-  const startListening = async () => {
-    setErrorMsg('');
-    setAiCorrected(false);
-    userStoppedRef.current = false;
-    latestTranscriptRef.current = '';
-
-    // Always capture noise-suppressed audio in parallel so Gemini can hear raw voice if ASR lags or fails
-    const micOk = await startLiveAudioCapture();
-
+  const startBrowserSpeechBackup = () => {
+    if (!listeningRef.current || recognitionRef.current || wsReadyRef.current) return;
     const SpeechRecCtor =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionInstance })
         .webkitSpeechRecognition;
 
-    if (SpeechRecCtor) {
-      try {
-        const rec = new SpeechRecCtor();
-        rec.lang = lang;
-        rec.interimResults = true;
-        rec.continuous = true;
-        rec.maxAlternatives = 1;
-        recognitionRef.current = rec;
-        setListening(true);
+    if (!SpeechRecCtor) return;
 
-        rec.onresult = (ev) => {
-          let combined = '';
-          let hasFinal = false;
-          for (let i = 0; i < ev.results.length; i += 1) {
-            const res = ev.results[i];
-            const piece = res?.[0]?.transcript || '';
-            if (piece) combined += (combined ? ' ' : '') + piece;
-            if (res?.isFinal) hasFinal = true;
-          }
+    try {
+      const rec = new SpeechRecCtor();
+      rec.lang = configRef.current.lang;
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 1;
+      recognitionRef.current = rec;
 
-          const clean = combined.trim();
-          if (!clean) return;
+      rec.onresult = (ev) => {
+        let combined = '';
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const piece = ev.results[i]?.[0]?.transcript || '';
+          if (piece) combined += (combined ? ' ' : '') + piece;
+        }
+        const clean = combined.trim();
+        if (!clean) return;
+        speechDetectedRef.current = true;
+        setSpeechDetected(true);
+        lastSpeechAtRef.current = performance.now();
+        applyLiveTranscriptText(clean);
+      };
 
-          latestTranscriptRef.current = clean;
-          setManualPhrase(clean);
-          setAiCorrected(false);
+      rec.onerror = () => {
+        // Direct 16kHz WAV capture continues seamlessly regardless of Web Speech API errors
+      };
 
-          // Real-time zero-latency form field filling while speaking
-          const liveParsed = fallbackParseVoiceTranscript(
-            clean,
-            businessDate,
-            operators,
-            places,
-            hintKind,
-          );
-          setDraft(liveParsed);
+      rec.onend = () => {
+        recognitionRef.current = null;
+      };
 
-          // Queued debounced AI refinement while still talking
-          if (debounceTimerRef.current) {
-            window.clearTimeout(debounceTimerRef.current);
-          }
-          debounceTimerRef.current = window.setTimeout(
-            () => {
-              if (latestTranscriptRef.current.trim()) {
-                void parseWithServerOrFallback(
-                  { transcript: latestTranscriptRef.current.trim() },
-                  true,
-                );
-              }
-            },
-            hasFinal ? 550 : 1200,
-          );
-        };
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+    }
+  };
 
-        rec.onerror = (ev) => {
-          if (ev.error === 'aborted') return;
-          // If Web Speech API hits network lag, MediaRecorder continues silently capturing clean audio!
-          if (ev.error === 'network' || ev.error === 'service-not-allowed') {
-            if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-              setErrorMsg('Live speech lagged — recording direct audio for AI...');
-              return;
-            }
-          }
-          if (ev.error === 'not-allowed') {
-            setListening(false);
-            cleanupAudioHardware();
-            setErrorMsg('Microphone permission denied. You can type your entry below.');
-          }
-        };
+  const startListening = async () => {
+    if (listeningRef.current || finalizingRef.current) return;
 
-        rec.onend = () => {
-          // If browser ASR ends early on silence/lag while user hasn't pressed Stop, keep audio recording running
-          // unless user stopped or no MediaRecorder is active
-          if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') {
-            setListening(false);
-          }
-        };
+    clearAutoCloseTimer();
+    cleanupAudioHardware();
 
-        rec.start();
-        return;
-      } catch {
-        // fall through to audio-only mode
-      }
+    setErrorMsg('');
+    setAutoSavedBanner('');
+    setAiCorrected(false);
+    setSpeechDetected(false);
+    setSilenceProgress(0);
+    setManualPhrase('');
+    setDraft(makeEmptyDraft(configRef.current.hintKind));
+
+    pcmChunksRef.current = [];
+    wsFinalTextRef.current = '';
+    wsInterimTextRef.current = '';
+    latestTranscriptRef.current = '';
+    speechDetectedRef.current = false;
+    loudFramesRef.current = 0;
+    ambientRmsRef.current = 0.008;
+    recordingStartAtRef.current = performance.now();
+    lastSpeechAtRef.current = performance.now();
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg('Microphone capture is not supported in this browser. Type your entry below.');
+      return;
     }
 
-    if (micOk) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+      mediaStreamRef.current = stream;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      listeningRef.current = true;
       setListening(true);
-    } else {
+
+      // Connect live Gemini Bengali transcription WebSocket
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${wsProtocol}//${window.location.host}/api/live-transcribe`;
+      try {
+        const ws = new WebSocket(wsUrl);
+        liveWsRef.current = ws;
+
+        ws.onmessage = (event) => {
+          if (!listeningRef.current) return;
+          try {
+            const msg = JSON.parse(String(event.data)) as {
+              type?: 'ready' | 'interim' | 'final' | 'error';
+              text?: string;
+            };
+            if (msg.type === 'ready') {
+              wsReadyRef.current = true;
+              if (recognitionRef.current) {
+                try {
+                  recognitionRef.current.stop();
+                } catch {
+                  // ignore
+                }
+                recognitionRef.current = null;
+              }
+              while (pendingWsAudioRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
+                const queued = pendingWsAudioRef.current.shift();
+                if (queued) ws.send(JSON.stringify({ audio: queued }));
+              }
+            } else if ((msg.type === 'interim' || msg.type === 'final') && msg.text) {
+              const merged = mergeLiveSegments(
+                wsFinalTextRef.current,
+                msg.text,
+                msg.type === 'final',
+              );
+              wsFinalTextRef.current = merged.nextFinal;
+              wsInterimTextRef.current = merged.nextInterim;
+              const display = [merged.nextFinal, merged.nextInterim].filter(Boolean).join(' ').trim();
+              if (display) {
+                speechDetectedRef.current = true;
+                setSpeechDetected(true);
+                lastSpeechAtRef.current = performance.now();
+                applyLiveTranscriptText(display);
+              }
+            } else if (msg.type === 'error') {
+              startBrowserSpeechBackup();
+            }
+          } catch {
+            // ignore malformed socket frame
+          }
+        };
+
+        ws.onerror = () => {
+          startBrowserSpeechBackup();
+        };
+
+        wsFallbackTimerRef.current = window.setTimeout(() => {
+          if (!wsReadyRef.current && listeningRef.current) {
+            startBrowserSpeechBackup();
+          }
+        }, 900);
+      } catch {
+        startBrowserSpeechBackup();
+      }
+
+      // Raw PCM 16kHz pipeline (works reliably across Android, iOS, and Desktop)
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      processorRef.current = processor;
+
+      processor.onaudioprocess = (e) => {
+        if (!listeningRef.current) return;
+        const input = e.inputBuffer.getChannelData(0);
+
+        // Compute RMS energy
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 1) {
+          const s = input[i];
+          sumSq += s * s;
+        }
+        const rms = Math.sqrt(sumSq / input.length);
+        const levelPct = Math.min(100, Math.round(rms * 550));
+        setMicLevel(levelPct);
+
+        // Calibrate room noise floor during initial 380ms
+        const elapsed = performance.now() - recordingStartAtRef.current;
+        if (elapsed < 380) {
+          ambientRmsRef.current = Math.min(
+            0.028,
+            ambientRmsRef.current * 0.75 + rms * 0.25,
+          );
+        } else {
+          const threshold = Math.max(0.015, ambientRmsRef.current * 2.2);
+          if (rms > threshold) {
+            loudFramesRef.current += 1;
+            if (loudFramesRef.current >= 2) {
+              if (!speechDetectedRef.current) {
+                speechDetectedRef.current = true;
+                setSpeechDetected(true);
+              }
+              lastSpeechAtRef.current = performance.now();
+            }
+          } else {
+            loudFramesRef.current = 0;
+          }
+        }
+
+        // Convert to 16kHz PCM for both WAV upload and live WebSocket streaming
+        const pcm16 = downsampleTo16k(input, ctx.sampleRate);
+        pcmChunksRef.current.push(pcm16);
+
+        const ws = liveWsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const b64 = int16ToBase64(pcm16);
+          if (wsReadyRef.current) {
+            ws.send(JSON.stringify({ audio: b64 }));
+          } else if (pendingWsAudioRef.current.length < 18) {
+            pendingWsAudioRef.current.push(b64);
+          }
+        }
+      };
+
+      // Automatic End-of-Speech Silence Detector (VAD)
+      vadTimerRef.current = window.setInterval(() => {
+        if (!listeningRef.current || finalizingRef.current) return;
+        const now = performance.now();
+        const totalElapsed = now - recordingStartAtRef.current;
+
+        if (speechDetectedRef.current) {
+          const silenceMs = now - lastSpeechAtRef.current;
+          if (silenceMs > 300) {
+            setSilenceProgress(Math.min(100, Math.round(((silenceMs - 300) / 1050) * 100)));
+          } else {
+            setSilenceProgress(0);
+          }
+
+          if (silenceMs >= 1350 || totalElapsed >= 20_000) {
+            void stopAndFinalizeRef.current({ autoSave: true });
+          }
+        } else if (totalElapsed >= 8500) {
+          void stopAndFinalizeRef.current({ autoSave: false, noSpeechTimeout: true });
+        }
+      }, 120);
+    } catch {
+      cleanupAudioHardware();
+      listeningRef.current = false;
       setListening(false);
-      setErrorMsg('Microphone permission denied or unavailable. Type your entry below to parse.');
+      setErrorMsg('Microphone permission denied or unavailable. Type your entry below.');
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    const wasMoved = dragState.current.moved;
+    dragState.current.dragging = false;
+    if (!wasMoved) {
+      clearAutoCloseTimer();
+      setModalOpen(true);
+      setErrorMsg('');
+      setAutoSavedBanner('');
+      void startListening();
     }
   };
 
   const handleConfirm = async () => {
     if (saving) return;
+    clearAutoCloseTimer();
     setSaving(true);
     try {
-      const kind: VoiceEntryKind = draft.entryKind || 'sale';
-
-      if (kind === 'expense' && onSaveExpense) {
-        const amt = Math.max(0, Number(draft.amount ?? draft.totalTaka) || 0);
-        await onSaveExpense({
-          businessDate,
-          entryType: (draft.expenseType || 'expense') as ExpenseEntryType,
-          personName: (draft.personName || '').trim(),
-          reason: (draft.reason || draft.transcript || '').trim(),
-          amount: amt,
-        });
-      } else if (kind === 'bikash' && onSaveBikash) {
-        const amt = Math.max(0, Number(draft.amount ?? draft.totalTaka) || 0);
-        await onSaveBikash({
-          businessDate,
-          entryTime: formatEntryTimestamp(new Date()),
-          note: (draft.bikashNote || draft.transcript || '').trim(),
-          amount: amt,
-        });
-      } else {
-        const tickets = Math.max(0, Number(draft.tickets) || 0);
-        const totalTaka = Math.max(0, Number(draft.totalTaka) || 0);
-        const cashReceived = Math.max(0, Number(draft.cashReceived) || 0);
-        const due = Number(draft.due) || 0;
-        const commission = calculateRowCommission(
-          tickets,
-          draft.operator,
-          draft.coachNumber,
-          operators,
-          overrides,
-        );
-
-        await onConfirmSave({
-          businessDate,
-          entryDate: formatEntryTimestamp(new Date()),
-          operator: draft.operator.trim() || operators[0]?.name || 'Ena',
-          coachNumber: draft.coachNumber.trim(),
-          travelDate: draft.travelDate || businessDate,
-          fromPlace: draft.fromPlace.trim(),
-          toPlace: draft.toPlace.trim(),
-          tickets,
-          totalTaka,
-          cashReceived,
-          due,
-          commission,
-        });
-      }
-
-      setDraft(makeEmptyDraft(hintKind));
+      const savedKind = await persistEntry(draft);
+      configRef.current.onAutoSavedSection?.(savedKind);
+      setDraft(makeEmptyDraft(configRef.current.hintKind));
       setManualPhrase('');
       setAiCorrected(false);
+      setAutoSavedBanner('');
       latestTranscriptRef.current = '';
       setModalOpen(false);
     } finally {
@@ -613,9 +979,13 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         style={{ left: pos.x, top: pos.y, touchAction: 'none' }}
-        title="Voice Entry Assistant (Drag to move)"
+        title="Voice Entry Assistant (Tap to speak, Drag to move)"
         aria-label="Open Voice Entry Assistant"
-        className="fixed z-40 w-14 h-14 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white shadow-xl border-2 border-amber-300 flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+        className={`fixed z-40 w-14 h-14 rounded-full text-white shadow-xl border-2 border-amber-300 flex items-center justify-center cursor-grab active:cursor-grabbing select-none ${
+          listening
+            ? 'bg-red-600 animate-pulse'
+            : 'bg-emerald-700 hover:bg-emerald-800'
+        }`}
       >
         <Mic className="w-6 h-6" />
       </button>
@@ -633,13 +1003,16 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
                 <h2 className="text-base font-bold text-amber-100 truncate">
-                  Smart Bengali Voice AI
+                  Smart Bengali Voice AI (Hands-Free)
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  if (listening) stopListening();
+                  clearAutoCloseTimer();
+                  cleanupAudioHardware();
+                  listeningRef.current = false;
+                  setListening(false);
                   setModalOpen(false);
                 }}
                 aria-label="Close voice assistant"
@@ -650,7 +1023,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             </div>
 
             <div className="p-4 md:p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Language + Big Tap Start/Stop Microphone Control */}
+              {/* Language + Auto-Listening Control */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <label htmlFor="voice-lang" className="text-sm font-semibold text-slate-800 shrink-0">
@@ -671,33 +1044,38 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                 {!listening ? (
                   <button
                     type="button"
+                    disabled={parsing || saving}
                     onClick={() => void startListening()}
-                    className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-base md:text-sm font-bold rounded-xl md:rounded-sm flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                    className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-base md:text-sm font-bold rounded-xl md:rounded-sm flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
                   >
                     <Mic className="w-5 h-5" />
-                    Start Speaking
+                    Speak Again
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={stopListening}
+                    onClick={() => void stopAndFinalize({ autoSave: true })}
                     className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-base md:text-sm font-bold rounded-xl md:rounded-sm flex items-center justify-center gap-2 cursor-pointer animate-pulse shadow-sm"
                   >
                     <Square className="w-4 h-4 fill-current" />
-                    Stop &amp; Apply AI
+                    Listening... (Auto-stops when done)
                   </button>
                 )}
               </div>
 
-              {/* Real-time Mic Audio Level & Status */}
+              {/* Real-time Mic Level + Auto-Stop Silence Bar */}
               {listening && (
                 <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl md:rounded-sm space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-950">
+                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-950 gap-2">
                     <span className="inline-flex items-center gap-1.5">
-                      <Volume2 className="w-4 h-4 text-emerald-700" />
-                      Listening in {lang === 'bn-BD' ? 'বাংলা' : lang === 'hi-IN' ? 'हिन्दी' : 'English'} (noise-filtered audio + live AI)...
+                      <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      {silenceProgress > 15
+                        ? 'Finished speaking detected — auto-parsing & saving...'
+                        : speechDetected
+                          ? 'Hearing Bengali voice... pause briefly when done'
+                          : 'Mic ready — speak now in Bengali (or English)...'}
                     </span>
-                    <span className="font-mono-num">{micLevel}%</span>
+                    <span className="font-mono-num shrink-0">{micLevel}%</span>
                   </div>
                   <div className="h-2 bg-emerald-200 rounded-full overflow-hidden">
                     <div
@@ -705,24 +1083,77 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                       style={{ width: `${Math.max(8, micLevel)}%` }}
                     />
                   </div>
+                  {silenceProgress > 0 && (
+                    <div className="h-1.5 bg-amber-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-amber-500 transition-all duration-100"
+                        style={{ width: `${silenceProgress}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Live Transcript / Manual Fallback Input */}
+              {/* AI Parsing / Saving Progress Indicator */}
+              {(parsing || saving) && (
+                <div className="p-3 bg-blue-50 border border-blue-300 rounded-xl md:rounded-sm text-xs font-bold text-blue-950 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
+                  <span>
+                    {saving
+                      ? 'Saving entry automatically to your ledger...'
+                      : 'AI understanding your Bengali speech & filling all fields...'}
+                  </span>
+                </div>
+              )}
+
+              {/* Zero-Tap Auto-Saved Confirmation Banner */}
+              {autoSavedBanner && (
+                <div className="p-3.5 bg-emerald-100 border-2 border-emerald-500 rounded-xl md:rounded-sm flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-950">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <span>{autoSavedBanner}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAutoCloseTimer();
+                        void startListening();
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 text-xs font-bold bg-emerald-700 text-white rounded-lg cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Speak Next
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAutoCloseTimer();
+                        setAutoSavedBanner('');
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-400 text-emerald-900 rounded-lg cursor-pointer"
+                    >
+                      Keep Open
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Recognized Speech Box */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="voice-phrase-input" className="text-xs font-bold text-slate-700">
-                    Spoken text (editable anytime):
+                    Live recognized speech:
                   </label>
                   <div className="flex items-center gap-2">
                     {parsing && (
                       <span className="text-xs font-semibold text-emerald-700">
-                        AI correcting...
+                        AI parsing...
                       </span>
                     )}
                     {!parsing && aiCorrected && (
                       <span className="text-xs font-semibold text-emerald-800">
-                        AI auto-corrected
+                        AI corrected &amp; filled
                       </span>
                     )}
                   </div>
@@ -738,28 +1169,31 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                       setAiCorrected(false);
                       latestTranscriptRef.current = val;
                       if (val.trim()) {
+                        const cfg = configRef.current;
                         setDraft(
                           fallbackParseVoiceTranscript(
                             val,
-                            businessDate,
-                            operators,
-                            places,
-                            hintKind,
+                            cfg.businessDate,
+                            cfg.operators,
+                            cfg.places,
+                            cfg.hintKind,
                           ),
                         );
                       }
                     }}
-                    placeholder="e.g. এনা ৭৯২ ঢাকা থেকে ফেনী ২টা টিকিট ১২০০ টাকা, অথবা চা নাস্তা খরচ ১০০"
+                    placeholder="যেমন: এনা ৭৯২ ঢাকা থেকে ফেনী ২টা টিকিট ১২০০ টাকা, অথবা চা নাস্তা ৮০, অথবা বিকাশ ৫০০"
                     className="flex-1 min-h-[48px] md:min-h-[40px] px-3 py-2 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm outline-none focus:border-emerald-600"
                   />
-                  <button
-                    type="button"
-                    disabled={parsing || !manualPhrase.trim()}
-                    onClick={() => void parseWithServerOrFallback({ transcript: manualPhrase })}
-                    className="min-h-[48px] md:min-h-[40px] px-4 py-2 text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl md:rounded-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {parsing ? 'Fixing...' : 'AI Parse'}
-                  </button>
+                  {!listening && (
+                    <button
+                      type="button"
+                      disabled={parsing || !manualPhrase.trim()}
+                      onClick={() => void parseWithServerOrFallback({ transcript: manualPhrase })}
+                      className="min-h-[48px] md:min-h-[40px] px-4 py-2 text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl md:rounded-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {parsing ? 'Fixing...' : 'Re-Parse Text'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -777,7 +1211,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                     <span className="text-xs font-bold text-slate-900">
                       {draft.transcript
                         ? `Understood: “${draft.transcript}”`
-                        : 'Live Entry Fields (auto-fills as you speak)'}
+                        : 'Live Entry Fields (auto-fills & saves automatically)'}
                     </span>
                   </div>
                   {draft.correctionNote && (
@@ -1013,6 +1447,8 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      clearAutoCloseTimer();
+                      setAutoSavedBanner('');
                       setDraft(makeEmptyDraft(hintKind));
                       setManualPhrase('');
                       setAiCorrected(false);

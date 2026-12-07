@@ -58,12 +58,19 @@ const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /তিন\s*শ(?:ো|ত)?|তিনশো/i, value: 300 },
   { pattern: /দুই\s*শ(?:ো|ত)?|দুইশো|দুশো/i, value: 200 },
   { pattern: /এক\s*শ(?:ো|ত)?|একশো/i, value: 100 },
+  { pattern: /নব্বই/i, value: 90 },
+  { pattern: /আশি/i, value: 80 },
+  { pattern: /সত্তর/i, value: 70 },
+  { pattern: /ষাট/i, value: 60 },
   { pattern: /পঞ্চাশ/i, value: 50 },
+  { pattern: /চল্লিশ/i, value: 40 },
+  { pattern: /ত্রিশ|তিরিশ/i, value: 30 },
+  { pattern: /বিশ|কুড়ি/i, value: 20 },
 ];
 
 const PLACE_ALIASES: Array<{ pattern: RegExp; canonical: string }> = [
   { pattern: /ঢাকা|ঢাকায়|ঢাকায়|ঢাকার|\bdhaka\b|\bdaka\b/i, canonical: 'Dhaka' },
-  { pattern: /চট্টগ্রাম|চট্রগ্রাম|চিটাগং|চিটাগাং|চাঁটগাঁ|চিটাগংয়ের|\bchattogram\b|\bchittagong\b/i, canonical: 'Chattogram' },
+  { pattern: /চট্টগ্রাম|চট্রগ্রাম|চিটাগং|চিটাগাং|চাঁটগাঁ|চাটগা|চিটাগংয়ের|\bchattogram\b|\bchittagong\b/i, canonical: 'Chattogram' },
   { pattern: /কক্সবাজার|কক্স\s*বাজার|কক্স|\bcox'?s\s*bazar\b|\bcoxsbazar\b/i, canonical: "Cox's Bazar" },
   { pattern: /ফেনী|ফেনি|ফেনীর|\bfeni\b/i, canonical: 'Feni' },
   { pattern: /কুমিল্লা|কুমিল্লার|\bcomilla\b|\bcumilla\b/i, canonical: 'Comilla' },
@@ -91,7 +98,7 @@ function normalizeDigits(text: string): string {
 
 function handleSelfCorrections(text: string): string {
   // If user says "সরি" or "ভুল বলছি" and repeats a clause, keep context but prioritize corrected tail
-  const markers = /(?:সরি|sorry|ভুল\s*বলছি|আসলে\s*হবে)/i;
+  const markers = /(?:সরি|sorry|ভুল\s*বলছি|আসলে\s*হবে|না\s+না)/i;
   if (!markers.test(text)) return text;
   const parts = text.split(markers);
   const head = parts[0] || '';
@@ -114,15 +121,15 @@ export function fallbackParseVoiceTranscript(
   let matchedOperator = '';
   const operatorAliases: Array<{ pattern: RegExp; name: string }> = [
     {
-      pattern: /\b(lal\s*sabuj|lalsabuj|lal\s*sabuz|lal\s*shobuj)\b|লাল\s*সবুজ|লালসবুজ|লাল\s*সাবুজ|লাল\s*সুবুজ|লাল\s*সাপুজ|लाल\s*सबुज/i,
+      pattern: /\b(lal\s*sabuj|lalsabuj|lal\s*sabuz|lal\s*shobuj|shobuj)\b|লাল\s*সবুজ|লালসবুজ|লাল\s*সাবুজ|লাল\s*সুবুজ|লাল\s*সাপুজ|সবুজ|लाल\s*सबुज/i,
       name: 'Lal Sabuj',
     },
     {
-      pattern: /\b(ena|enna|hena)\b|এনা|এনার|এনে|অ্যানা|ইনা|হেনা|एना/i,
+      pattern: /\b(ena|enna|hena|ina)\b|এনা|এনার|এনে|অ্যানা|ইনা|হেনা|एना/i,
       name: 'Ena',
     },
     {
-      pattern: /\b(imperial|emperial)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|ইম্পিরিয়াল|এম্পেরিয়াল|इम्पीरियल/i,
+      pattern: /\b(imperial|emperial|imperiyal)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|ইম্পিরিয়াল|এম্পেরিয়াল|ইম্পি|इम्पीरियल/i,
       name: 'Imperial',
     },
   ];
@@ -247,7 +254,7 @@ export function fallbackParseVoiceTranscript(
   // 5. Tickets count (use last match if speaker corrected themselves)
   let tickets = 1;
   const ticketMatches = Array.from(
-    norm.matchAll(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|জন|टिकट)/gi),
+    norm.matchAll(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|টা|টি|জন|टिकट)/gi),
   );
   if (ticketMatches.length > 0) {
     const last = ticketMatches[ticketMatches.length - 1];
@@ -284,7 +291,7 @@ export function fallbackParseVoiceTranscript(
     const coachDigits = matchedCoach.replace(/\D/g, '');
     const nums = Array.from(norm.matchAll(/\b(\d+)\b/g))
       .map((m) => Number(m[1]))
-      .filter((n) => n >= 20 && String(n) !== coachDigits);
+      .filter((n) => n >= 10 && String(n) !== coachDigits);
     if (nums.length > 0) {
       totalTaka = nums[nums.length - 1];
     }
@@ -332,6 +339,20 @@ export function fallbackParseVoiceTranscript(
   if (mentionsTaken) expenseType = 'taken';
   else if (mentionsGiven) expenseType = 'given';
 
+  let personName = '';
+  if (entryKind === 'expense' && (expenseType === 'given' || expenseType === 'taken')) {
+    const personMatch = correctedText.match(
+      /^([A-Za-z\u0980-\u09FF]+)(?:কে|ের|ের\s+কাছ)?\s+(?:থেকে\s+)?(?:দিলাম|দিয়েছি|দিয়েছি|নিলাম|নিয়েছি|নিয়েছি|পেয়েছি|পেয়েছি|ধার)/i,
+    );
+    if (personMatch?.[1]) {
+      personName = personMatch[1].trim();
+    }
+  }
+
+  const cleanReason = transcript
+    .replace(/\d+(?:\.\d+)?\s*(?:taka|tk|টাকা|টাকার)?/gi, '')
+    .trim();
+
   return {
     entryKind,
     transcript,
@@ -345,9 +366,9 @@ export function fallbackParseVoiceTranscript(
     cashReceived,
     due,
     expenseType,
-    personName: '',
-    reason: entryKind === 'expense' ? transcript : '',
-    bikashNote: entryKind === 'bikash' ? transcript : '',
+    personName,
+    reason: entryKind === 'expense' ? cleanReason || transcript : '',
+    bikashNote: entryKind === 'bikash' ? cleanReason || transcript : '',
     amount: totalTaka || due,
   };
 }

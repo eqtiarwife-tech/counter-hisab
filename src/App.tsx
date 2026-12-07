@@ -952,6 +952,11 @@ export default function App() {
               ? 'bikash'
               : 'sale'
         }
+        onAutoSavedSection={(kind) => {
+          if (kind === 'expense') setMobileTab('expenses');
+          else if (kind === 'bikash') setMobileTab('bikash');
+          else setMobileTab('sales');
+        }}
         onConfirmSave={async (sale) => {
           await addSaleRow(user.uid, sale);
         }}
