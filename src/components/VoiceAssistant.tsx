@@ -1,20 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   Loader2,
   Mic,
   MicOff,
-  RotateCcw,
+  PhoneOff,
+  Send,
   Sparkles,
-  Square,
   Volume2,
   X,
 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
-import { formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import {
+  formatDisplayDate,
+  formatEntryTimestamp,
+  formatTaka,
+} from '../lib/businessDay';
 import { fallbackParseVoiceTranscript } from '../lib/voiceFallbackParser';
-import { ExcelDateCell } from './ExcelDateCell';
 import type {
   BikashEntry,
   BusOperator,
@@ -31,6 +33,10 @@ interface VoiceAssistantProps {
   operators: BusOperator[];
   overrides: CommissionOverride[];
   places: string[];
+  sales: TicketSale[];
+  expenses: ExpenseEntry[];
+  bikashEntries: BikashEntry[];
+  openingCash: number;
   hintKind?: VoiceEntryKind;
   onAutoSavedSection?: (kind: VoiceEntryKind) => void;
   onConfirmSave: (
@@ -44,31 +50,21 @@ interface VoiceAssistantProps {
   ) => Promise<void>;
 }
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  final: boolean;
 }
 
-interface SpeechRecognitionResultLike {
-  isFinal?: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionInstance {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  maxAlternatives: number;
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
+type AssistantPhase =
+  | 'idle'
+  | 'connecting'
+  | 'listening'
+  | 'speaking'
+  | 'saving'
+  | 'confirmed'
+  | 'error';
 
 function downsampleTo16k(input: Float32Array, inputRate: number): Int16Array {
   if (inputRate === 16000) {
@@ -94,7 +90,8 @@ function downsampleTo16k(input: Float32Array, inputRate: number): Int16Array {
   return out;
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
+function int16ToBase64(pcm: Int16Array): string {
+  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   const chunkSize = 0x8000;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -104,92 +101,24 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function int16ToBase64(pcm: Int16Array): string {
-  return uint8ToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
-}
-
-function encodeWav16kBase64(chunks: Int16Array[]): string {
-  let totalSamples = 0;
-  for (const c of chunks) totalSamples += c.length;
-  if (totalSamples === 0) return '';
-
-  const dataByteLength = totalSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataByteLength);
-  const view = new DataView(buffer);
-
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i += 1) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
-  };
-
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataByteLength, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, 16000, true); // sample rate
-  view.setUint32(28, 32000, true); // byte rate (16000 * 1 * 2)
-  view.setUint16(32, 2, true); // block align
-  view.setUint16(34, 16, true); // bits per sample
-  writeStr(36, 'data');
-  view.setUint32(40, dataByteLength, true);
-
-  let offset = 44;
-  for (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i += 1) {
-      view.setInt16(offset, chunk[i], true);
-      offset += 2;
-    }
+function decodePcm24kBase64(base64: string): { floats: Float32Array; rms: number } {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
   }
-
-  return uint8ToBase64(new Uint8Array(buffer));
-}
-
-function mergeLiveSegments(existingFinal: string, incoming: string, isFinal: boolean): {
-  nextFinal: string;
-  nextInterim: string;
-} {
-  const clean = incoming.trim();
-  if (!clean) {
-    return { nextFinal: existingFinal, nextInterim: '' };
+  const view = new DataView(bytes.buffer);
+  const sampleCount = Math.floor(len / 2);
+  const floats = new Float32Array(sampleCount);
+  let sumSq = 0;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const val = view.getInt16(i * 2, true) / 32768;
+    floats[i] = val;
+    sumSq += val * val;
   }
-  if (!isFinal) {
-    if (existingFinal && clean.startsWith(existingFinal)) {
-      return { nextFinal: existingFinal, nextInterim: clean.slice(existingFinal.length).trim() };
-    }
-    return { nextFinal: existingFinal, nextInterim: clean };
-  }
-  if (!existingFinal) {
-    return { nextFinal: clean, nextInterim: '' };
-  }
-  if (clean.startsWith(existingFinal)) {
-    return { nextFinal: clean, nextInterim: '' };
-  }
-  if (existingFinal.endsWith(clean)) {
-    return { nextFinal: existingFinal, nextInterim: '' };
-  }
-  return { nextFinal: `${existingFinal} ${clean}`.trim(), nextInterim: '' };
-}
-
-function hasSaveableContent(entry: ParsedVoiceSale): boolean {
-  const kind: VoiceEntryKind = entry.entryKind || 'sale';
-  if (kind === 'expense') {
-    const amt = Number(entry.amount ?? entry.totalTaka) || 0;
-    return amt > 0 || Boolean((entry.reason || '').trim() || (entry.personName || '').trim());
-  }
-  if (kind === 'bikash') {
-    const amt = Number(entry.amount ?? entry.totalTaka) || 0;
-    return amt > 0 || Boolean((entry.bikashNote || '').trim());
-  }
-  return (
-    (Number(entry.totalTaka) || 0) > 0 ||
-    (Number(entry.cashReceived) || 0) > 0 ||
-    (Number(entry.due) || 0) > 0 ||
-    Boolean((entry.coachNumber || '').trim() || (entry.fromPlace || '').trim() || (entry.toPlace || '').trim())
-  );
+  const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0;
+  return { floats, rms };
 }
 
 export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
@@ -197,6 +126,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   operators,
   overrides,
   places,
+  sales,
+  expenses,
+  bikashEntries,
+  openingCash,
   hintKind = 'sale',
   onAutoSavedSection,
   onConfirmSave,
@@ -229,48 +162,30 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     origY: 0,
   });
 
-  const makeEmptyDraft = (kind: VoiceEntryKind = hintKind): ParsedVoiceSale => ({
-    entryKind: kind,
-    transcript: '',
-    correctionNote: '',
-    operator: operators[0]?.name || 'Ena',
-    coachNumber: '',
-    travelDate: businessDate,
-    fromPlace: '',
-    toPlace: '',
-    tickets: 1,
-    totalTaka: 0,
-    cashReceived: 0,
-    due: 0,
-    expenseType: 'expense',
-    personName: '',
-    reason: '',
-    bikashNote: '',
-    amount: 0,
-  });
-
   const [modalOpen, setModalOpen] = useState(false);
-  const [lang, setLang] = useState<'bn-BD' | 'en-US' | 'hi-IN'>('bn-BD');
-  const [listening, setListening] = useState(false);
-  const [parsing, setParsing] = useState(false);
-  const [aiCorrected, setAiCorrected] = useState(false);
+  const [phase, setPhase] = useState<AssistantPhase>('idle');
+  const [voiceName, setVoiceName] = useState<'bn-in-assistant-1' | 'bn-in-podcaster-1'>(
+    'bn-in-assistant-1',
+  );
   const [micLevel, setMicLevel] = useState(0);
-  const [silenceProgress, setSilenceProgress] = useState(0);
-  const [speechDetected, setSpeechDetected] = useState(false);
-  const [manualPhrase, setManualPhrase] = useState('');
+  const [outputLevel, setOutputLevel] = useState(0);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draftPreview, setDraftPreview] = useState<ParsedVoiceSale | null>(null);
+  const [savedNotice, setSavedNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [autoSavedBanner, setAutoSavedBanner] = useState('');
-  const [draft, setDraft] = useState<ParsedVoiceSale>(() => makeEmptyDraft());
-  const [saving, setSaving] = useState(false);
+  const [typedText, setTypedText] = useState('');
 
-  // Latest props ref so real-time callbacks never read stale closures
   const configRef = useRef({
     businessDate,
     operators,
     overrides,
     places,
+    sales,
+    expenses,
+    bikashEntries,
+    openingCash,
     hintKind,
-    lang,
+    voiceName,
     onAutoSavedSection,
   });
   configRef.current = {
@@ -278,39 +193,40 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     operators,
     overrides,
     places,
+    sales,
+    expenses,
+    bikashEntries,
+    openingCash,
     hintKind,
-    lang,
+    voiceName,
     onAutoSavedSection,
   };
 
-  // Live capture & VAD refs
-  const listeningRef = useRef(false);
-  const finalizingRef = useRef(false);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  // WebSocket & Audio refs
+  const activeSessionRef = useRef(false);
+  const liveReadyRef = useRef(false);
+  const wsRef = useRef<WebSocket | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const inputAudioCtxRef = useRef<AudioContext | null>(null);
+  const outputAudioCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const liveWsRef = useRef<WebSocket | null>(null);
-  const wsReadyRef = useRef(false);
-  const pendingWsAudioRef = useRef<string[]>([]);
-  const wsFallbackTimerRef = useRef<number | null>(null);
-  const vadTimerRef = useRef<number | null>(null);
+  const nextStartTimeRef = useRef(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const pendingAutoCloseRef = useRef(false);
   const autoCloseTimerRef = useRef<number | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const phaseRef = useRef<AssistantPhase>('idle');
 
-  const pcmChunksRef = useRef<Int16Array[]>([]);
-  const wsFinalTextRef = useRef('');
-  const wsInterimTextRef = useRef('');
-  const latestTranscriptRef = useRef('');
-  const speechDetectedRef = useRef(false);
-  const loudFramesRef = useRef(0);
-  const ambientRmsRef = useRef(0.008);
-  const recordingStartAtRef = useRef(0);
-  const lastSpeechAtRef = useRef(0);
-  const requestSeqRef = useRef(0);
+  const setPhaseSync = (next: AssistantPhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  };
 
-  const stopAndFinalizeRef = useRef<
-    (opts?: { autoSave?: boolean; noSpeechTimeout?: boolean }) => Promise<void>
-  >(async () => {});
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages]);
 
   useEffect(() => {
     const onResize = () => {
@@ -327,6 +243,99 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const buildLedgerSnapshot = () => {
+    const c = configRef.current;
+    const totalTickets = c.sales.reduce((sum, s) => sum + (Number(s.tickets) || 0), 0);
+    const totalSales = c.sales.reduce((sum, s) => sum + (Number(s.totalTaka) || 0), 0);
+    const totalCashReceived = c.sales.reduce((sum, s) => sum + (Number(s.cashReceived) || 0), 0);
+    const totalDue = c.sales.reduce((sum, s) => sum + (Number(s.due) || 0), 0);
+    const totalCommission = c.sales.reduce((sum, s) => sum + (Number(s.commission) || 0), 0);
+    const totalExpensesOut = c.expenses
+      .filter((e) => e.entryType !== 'taken')
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const totalTakenIn = c.expenses
+      .filter((e) => e.entryType === 'taken')
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const cashInHand = totalCashReceived - totalExpensesOut + totalTakenIn;
+    const bikashTotal = c.bikashEntries.reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
+    const perOperator = c.operators.map((op) => {
+      const opRows = c.sales.filter(
+        (s) => s.operator.trim().toLowerCase() === op.name.trim().toLowerCase(),
+      );
+      return {
+        name: op.name,
+        tickets: opRows.reduce((s, r) => s + (Number(r.tickets) || 0), 0),
+        totalSales: opRows.reduce((s, r) => s + (Number(r.totalTaka) || 0), 0),
+        cashReceived: opRows.reduce((s, r) => s + (Number(r.cashReceived) || 0), 0),
+        due: opRows.reduce((s, r) => s + (Number(r.due) || 0), 0),
+        commission: opRows.reduce((s, r) => s + (Number(r.commission) || 0), 0),
+      };
+    });
+
+    return {
+      businessDate: c.businessDate,
+      hintKind: c.hintKind,
+      voiceName: c.voiceName,
+      operators: c.operators.map((o) => ({
+        name: o.name,
+        coaches: o.coaches,
+        defaultCommission: o.defaultCommission,
+      })),
+      overrides: c.overrides.map((ov) => ({
+        operatorName: ov.operatorName,
+        coachNumber: ov.coachNumber,
+        rate: ov.rate,
+      })),
+      places: c.places,
+      sales: c.sales.map((s) => ({
+        operator: s.operator,
+        coachNumber: s.coachNumber,
+        travelDate: s.travelDate,
+        fromPlace: s.fromPlace,
+        toPlace: s.toPlace,
+        tickets: s.tickets,
+        totalTaka: s.totalTaka,
+        cashReceived: s.cashReceived,
+        due: s.due,
+        commission: s.commission,
+      })),
+      expenses: c.expenses.map((e) => ({
+        entryType: e.entryType,
+        personName: e.personName,
+        reason: e.reason,
+        amount: e.amount,
+      })),
+      bikashEntries: c.bikashEntries.map((b) => ({
+        entryTime: b.entryTime,
+        note: b.note,
+        amount: b.amount,
+      })),
+      totals: {
+        totalTickets,
+        totalSales,
+        totalCashReceived,
+        totalDue,
+        totalCommission,
+        totalExpensesOut,
+        totalTakenIn,
+        cashInHand,
+        bikashTotal,
+        openingCash: c.openingCash,
+        perOperator,
+      },
+    };
+  };
+
+  // Push fresh context updates if data changes while Live conversation is active
+  useEffect(() => {
+    if (!activeSessionRef.current || !liveReadyRef.current) return;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'context_update', context: buildLedgerSnapshot() }));
+    }
+  }, [sales, expenses, bikashEntries, openingCash, businessDate]);
+
   const clearAutoCloseTimer = () => {
     if (autoCloseTimerRef.current !== null) {
       window.clearTimeout(autoCloseTimerRef.current);
@@ -334,40 +343,39 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     }
   };
 
-  const cleanupAudioHardware = () => {
-    if (wsFallbackTimerRef.current !== null) {
-      window.clearTimeout(wsFallbackTimerRef.current);
-      wsFallbackTimerRef.current = null;
-    }
-    if (vadTimerRef.current !== null) {
-      window.clearInterval(vadTimerRef.current);
-      vadTimerRef.current = null;
-    }
-    if (recognitionRef.current) {
+  const stopOutputPlayback = () => {
+    activeSourcesRef.current.forEach((src) => {
       try {
-        recognitionRef.current.onresult = null;
-        recognitionRef.current.onerror = null;
-        recognitionRef.current.onend = null;
-        recognitionRef.current.stop();
+        src.onended = null;
+        src.stop();
       } catch {
         // ignore
       }
-      recognitionRef.current = null;
-    }
-    if (liveWsRef.current) {
+    });
+    activeSourcesRef.current.clear();
+    nextStartTimeRef.current = 0;
+    setOutputLevel(0);
+  };
+
+  const closeConversation = (keepModalOpen = false) => {
+    activeSessionRef.current = false;
+    liveReadyRef.current = false;
+    pendingAutoCloseRef.current = false;
+    clearAutoCloseTimer();
+    stopOutputPlayback();
+
+    if (wsRef.current) {
       try {
-        liveWsRef.current.onopen = null;
-        liveWsRef.current.onmessage = null;
-        liveWsRef.current.onerror = null;
-        liveWsRef.current.onclose = null;
-        liveWsRef.current.close();
+        wsRef.current.onopen = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.onerror = null;
+        wsRef.current.onclose = null;
+        wsRef.current.close();
       } catch {
         // ignore
       }
-      liveWsRef.current = null;
+      wsRef.current = null;
     }
-    wsReadyRef.current = false;
-    pendingWsAudioRef.current = [];
 
     if (processorRef.current) {
       try {
@@ -378,38 +386,630 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       }
       processorRef.current = null;
     }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
+
+    if (inputAudioCtxRef.current) {
+      void inputAudioCtxRef.current.close().catch(() => {});
+      inputAudioCtxRef.current = null;
     }
+
+    if (outputAudioCtxRef.current) {
+      void outputAudioCtxRef.current.close().catch(() => {});
+      outputAudioCtxRef.current = null;
+    }
+
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
+
     setMicLevel(0);
-    setSilenceProgress(0);
+    setOutputLevel(0);
+    if (!keepModalOpen) {
+      setPhaseSync('idle');
+      setModalOpen(false);
+    }
   };
+
+  const closeConversationRef = useRef(closeConversation);
+  closeConversationRef.current = closeConversation;
 
   useEffect(() => {
     return () => {
-      clearAutoCloseTimer();
-      cleanupAudioHardware();
+      closeConversationRef.current(true);
     };
   }, []);
 
-  // Auto-stop microphone automatically on mouse scroll / page scroll
+  // Stop listening automatically when user scrolls with mouse/page
   useEffect(() => {
-    if (!listening) return;
-    const handleMouseScroll = () => {
-      void stopAndFinalizeRef.current({ autoSave: false });
+    if (!modalOpen || (phase !== 'listening' && phase !== 'speaking')) return;
+    const handleScroll = () => {
+      closeConversationRef.current(false);
     };
-    window.addEventListener('wheel', handleMouseScroll, { passive: true });
-    window.addEventListener('scroll', handleMouseScroll, { passive: true });
+    window.addEventListener('wheel', handleScroll, { passive: true });
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      window.removeEventListener('wheel', handleMouseScroll);
-      window.removeEventListener('scroll', handleMouseScroll);
+      window.removeEventListener('wheel', handleScroll);
+      window.removeEventListener('scroll', handleScroll);
     };
-  }, [listening]);
+  }, [modalOpen, phase]);
+
+  const appendOrUpdateBubble = (role: 'user' | 'assistant', chunk: string) => {
+    if (!chunk) return;
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.role === role && !last.final) {
+        const nextText = chunk.startsWith(last.text)
+          ? chunk
+          : last.text + chunk;
+        return [...prev.slice(0, -1), { ...last, text: nextText }];
+      }
+      return [
+        ...prev.slice(-14),
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          role,
+          text: chunk,
+          final: false,
+        },
+      ];
+    });
+  };
+
+  const finalizeBubbles = (role?: 'user' | 'assistant') => {
+    setMessages((prev) =>
+      prev.map((m) => (!role || m.role === role ? { ...m, final: true } : m)),
+    );
+  };
+
+  const scheduleAutoCloseIfConfirmed = () => {
+    if (!pendingAutoCloseRef.current) return;
+    if (activeSourcesRef.current.size > 0) return;
+
+    clearAutoCloseTimer();
+    autoCloseTimerRef.current = window.setTimeout(() => {
+      if (pendingAutoCloseRef.current && activeSourcesRef.current.size === 0) {
+        closeConversationRef.current(false);
+      }
+    }, 700);
+  };
+
+  const play24kPcmChunk = (base64Audio: string) => {
+    const outCtx = outputAudioCtxRef.current;
+    if (!outCtx) return;
+
+    if (outCtx.state === 'suspended') {
+      void outCtx.resume().catch(() => {});
+    }
+
+    const { floats, rms } = decodePcm24kBase64(base64Audio);
+    if (floats.length === 0) return;
+
+    const audioBuffer = outCtx.createBuffer(1, floats.length, 24000);
+    audioBuffer.getChannelData(0).set(floats);
+
+    const source = outCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(outCtx.destination);
+
+    const now = outCtx.currentTime;
+    const startAt = Math.max(now + 0.015, nextStartTimeRef.current);
+    nextStartTimeRef.current = startAt + audioBuffer.duration;
+
+    activeSourcesRef.current.add(source);
+    if (phaseRef.current !== 'saving' && phaseRef.current !== 'confirmed') {
+      setPhaseSync('speaking');
+    }
+    setOutputLevel(Math.min(100, Math.max(18, Math.round(rms * 420))));
+
+    source.onended = () => {
+      activeSourcesRef.current.delete(source);
+      if (activeSourcesRef.current.size === 0) {
+        setOutputLevel(0);
+        if (activeSessionRef.current && phaseRef.current === 'speaking') {
+          setPhaseSync('listening');
+        }
+        scheduleAutoCloseIfConfirmed();
+      }
+    };
+
+    source.start(startAt);
+  };
+
+  const handleToolCall = async (
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    const cfg = configRef.current;
+    const sendToolReply = (response: Record<string, unknown>) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'tool_response', id, name, response }));
+      }
+    };
+
+    try {
+      if (name === 'preview_draft_fields') {
+        const kind =
+          args.entryKind === 'expense' || args.entryKind === 'bikash' ? args.entryKind : 'sale';
+        setDraftPreview({
+          entryKind: kind,
+          transcript: '',
+          operator: String(args.operator || cfg.operators[0]?.name || 'Ena'),
+          coachNumber: String(args.coachNumber || ''),
+          travelDate: String(args.travelDate || cfg.businessDate),
+          fromPlace: String(args.fromPlace || ''),
+          toPlace: String(args.toPlace || ''),
+          tickets: Math.max(1, Number(args.tickets) || 1),
+          totalTaka: Math.max(0, Number(args.totalTaka) || 0),
+          cashReceived: Math.max(0, Number(args.cashReceived ?? args.totalTaka) || 0),
+          due: Number(args.due) || 0,
+          expenseType: (args.expenseType as ExpenseEntryType) || 'expense',
+          personName: String(args.personName || ''),
+          reason: String(args.reason || ''),
+          bikashNote: String(args.bikashNote || ''),
+          amount: Math.max(0, Number(args.amount ?? args.totalTaka) || 0),
+        });
+        sendToolReply({ ok: true });
+        return;
+      }
+
+      if (name === 'get_ledger_report') {
+        const snap = buildLedgerSnapshot();
+        sendToolReply({ ok: true, report: snap.totals, sales: snap.sales, bikash: snap.bikashEntries });
+        return;
+      }
+
+      if (name === 'close_assistant') {
+        pendingAutoCloseRef.current = true;
+        sendToolReply({ ok: true });
+        scheduleAutoCloseIfConfirmed();
+        return;
+      }
+
+      if (name === 'save_ticket_sale') {
+        const operator = String(args.operator || cfg.operators[0]?.name || 'Ena').trim();
+        const coachNumber = String(args.coachNumber || '').trim();
+        const travelDate =
+          typeof args.travelDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.travelDate)
+            ? args.travelDate
+            : cfg.businessDate;
+        const fromPlace = String(args.fromPlace || '').trim();
+        const toPlace = String(args.toPlace || '').trim();
+        const tickets = Math.max(1, Number(args.tickets) || 1);
+        const totalTaka = Math.max(0, Number(args.totalTaka) || 0);
+        const due = Math.max(0, Number(args.due) || 0);
+        const cashReceived =
+          args.cashReceived !== undefined && Number(args.cashReceived) >= 0
+            ? Number(args.cashReceived)
+            : totalTaka;
+
+        if (totalTaka <= 0 && due <= 0) {
+          sendToolReply({
+            ok: false,
+            error: 'Missing fare amount. Ask Boss in Bengali for the ticket fare before saving.',
+          });
+          return;
+        }
+
+        const commission = calculateRowCommission(
+          tickets,
+          operator,
+          coachNumber,
+          cfg.operators,
+          cfg.overrides,
+        );
+
+        setDraftPreview({
+          entryKind: 'sale',
+          transcript: '',
+          operator,
+          coachNumber,
+          travelDate,
+          fromPlace,
+          toPlace,
+          tickets,
+          totalTaka,
+          cashReceived,
+          due,
+        });
+        setPhaseSync('saving');
+
+        await onConfirmSave({
+          businessDate: cfg.businessDate,
+          entryDate: formatEntryTimestamp(new Date()),
+          operator,
+          coachNumber,
+          travelDate,
+          fromPlace,
+          toPlace,
+          tickets,
+          totalTaka,
+          cashReceived,
+          due,
+          commission,
+        });
+
+        cfg.onAutoSavedSection?.('sale');
+        setSavedNotice(`টিকিট সেল সেভ হয়েছে (${operator} · ৳${formatTaka(totalTaka)})`);
+        setPhaseSync('confirmed');
+        pendingAutoCloseRef.current = true;
+        sendToolReply({
+          ok: true,
+          savedSection: 'Ticket Sales',
+          instruction:
+            'Entry is saved! Now say warmly in Bengali: "বস, আমি কনফার্ম করে সেভ করে দিয়েছি, ধন্যবাদ।" and do not ask any follow-up questions.',
+        });
+        return;
+      }
+
+      if (name === 'save_expense_entry') {
+        if (!onSaveExpense) {
+          sendToolReply({ ok: false, error: 'Expense saving not available' });
+          return;
+        }
+        const entryType: ExpenseEntryType =
+          args.entryType === 'given' || args.entryType === 'taken' ? args.entryType : 'expense';
+        const personName = String(args.personName || '').trim();
+        const reason = String(args.reason || '').trim();
+        const amount = Math.max(0, Number(args.amount) || 0);
+
+        if (amount <= 0) {
+          sendToolReply({
+            ok: false,
+            error: 'Missing expense amount. Ask Boss in Bengali how many Taka it was.',
+          });
+          return;
+        }
+
+        setDraftPreview({
+          entryKind: 'expense',
+          transcript: '',
+          operator: '',
+          coachNumber: '',
+          travelDate: cfg.businessDate,
+          fromPlace: '',
+          toPlace: '',
+          tickets: 1,
+          totalTaka: amount,
+          cashReceived: amount,
+          due: 0,
+          expenseType: entryType,
+          personName,
+          reason,
+          amount,
+        });
+        setPhaseSync('saving');
+
+        await onSaveExpense({
+          businessDate: cfg.businessDate,
+          entryType,
+          personName,
+          reason: reason || (personName ? `${entryType} - ${personName}` : 'Expense'),
+          amount,
+        });
+
+        cfg.onAutoSavedSection?.('expense');
+        setSavedNotice(`খরচ / হিসাব সেভ হয়েছে (৳${formatTaka(amount)})`);
+        setPhaseSync('confirmed');
+        pendingAutoCloseRef.current = true;
+        sendToolReply({
+          ok: true,
+          savedSection: 'Expenses',
+          instruction:
+            'Entry is saved! Now say warmly in Bengali: "বস, আমি কনফার্ম করে সেভ করে দিয়েছি, ধন্যবাদ।" and do not ask any follow-up questions.',
+        });
+        return;
+      }
+
+      if (name === 'save_bikash_entry') {
+        if (!onSaveBikash) {
+          sendToolReply({ ok: false, error: 'Bikash saving not available' });
+          return;
+        }
+        const note = String(args.note || '').trim();
+        const amount = Math.max(0, Number(args.amount) || 0);
+
+        if (amount <= 0) {
+          sendToolReply({
+            ok: false,
+            error: 'Missing Bikash amount. Ask Boss in Bengali how much Bikash is owed.',
+          });
+          return;
+        }
+
+        setDraftPreview({
+          entryKind: 'bikash',
+          transcript: '',
+          operator: '',
+          coachNumber: '',
+          travelDate: cfg.businessDate,
+          fromPlace: '',
+          toPlace: '',
+          tickets: 1,
+          totalTaka: amount,
+          cashReceived: amount,
+          due: 0,
+          bikashNote: note,
+          amount,
+        });
+        setPhaseSync('saving');
+
+        await onSaveBikash({
+          businessDate: cfg.businessDate,
+          entryTime: formatEntryTimestamp(new Date()),
+          note,
+          amount,
+        });
+
+        cfg.onAutoSavedSection?.('bikash');
+        setSavedNotice(`বিকাশ সেভ হয়েছে (৳${formatTaka(amount)})`);
+        setPhaseSync('confirmed');
+        pendingAutoCloseRef.current = true;
+        sendToolReply({
+          ok: true,
+          savedSection: 'Bikash',
+          instruction:
+            'Entry is saved! Now say warmly in Bengali: "বস, আমি কনফার্ম করে সেভ করে দিয়েছি, ধন্যবাদ।" and do not ask any follow-up questions.',
+        });
+        return;
+      }
+    } catch (err) {
+      setPhaseSync('listening');
+      sendToolReply({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Save failed',
+      });
+    }
+  };
+
+  const startLiveConversation = async (overrideVoice?: 'bn-in-assistant-1' | 'bn-in-podcaster-1') => {
+    closeConversation(true);
+    clearAutoCloseTimer();
+
+    setMessages([]);
+    setDraftPreview(null);
+    setSavedNotice('');
+    setErrorMsg('');
+    setPhaseSync('connecting');
+    activeSessionRef.current = true;
+    liveReadyRef.current = false;
+    pendingAutoCloseRef.current = false;
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setPhaseSync('error');
+      setErrorMsg('এই ব্রাউজারে মাইক্রোফোন সাপোর্ট নেই।');
+      return;
+    }
+
+    try {
+      // Unlock both input and output AudioContext inside user gesture (critical for mobile iOS/Android)
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const inCtx = new AudioCtx();
+      inputAudioCtxRef.current = inCtx;
+      if (inCtx.state === 'suspended') await inCtx.resume();
+
+      let outCtx: AudioContext;
+      try {
+        outCtx = new AudioCtx({ sampleRate: 24000 });
+      } catch {
+        outCtx = new AudioCtx();
+      }
+      outputAudioCtxRef.current = outCtx;
+      if (outCtx.state === 'suspended') await outCtx.resume();
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+
+      if (!activeSessionRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProtocol}//${window.location.host}/api/live-assistant`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        const snapshot = buildLedgerSnapshot();
+        if (overrideVoice) snapshot.voiceName = overrideVoice;
+        ws.send(JSON.stringify({ type: 'start', context: snapshot }));
+      };
+
+      ws.onmessage = (event) => {
+        if (!activeSessionRef.current) return;
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string;
+            audio?: string;
+            text?: string;
+            id?: string;
+            name?: string;
+            args?: Record<string, unknown>;
+            error?: string;
+            idle?: boolean;
+          };
+
+          if (msg.type === 'ready') {
+            liveReadyRef.current = true;
+            setPhaseSync('listening');
+          } else if (msg.type === 'audio' && msg.audio) {
+            play24kPcmChunk(msg.audio);
+          } else if (msg.type === 'input_transcript' && msg.text) {
+            finalizeBubbles('assistant');
+            appendOrUpdateBubble('user', msg.text);
+          } else if (msg.type === 'output_transcript' && msg.text) {
+            finalizeBubbles('user');
+            appendOrUpdateBubble('assistant', msg.text);
+          } else if (msg.type === 'interrupted') {
+            // Boss started speaking over the assistant: stop audio immediately & cancel auto-close
+            stopOutputPlayback();
+            pendingAutoCloseRef.current = false;
+            clearAutoCloseTimer();
+            finalizeBubbles('assistant');
+            setPhaseSync('listening');
+          } else if (msg.type === 'tool_call' && msg.id && msg.name) {
+            void handleToolCall(msg.id, msg.name, msg.args || {});
+          } else if (msg.type === 'turn_complete') {
+            finalizeBubbles();
+            if (activeSourcesRef.current.size === 0) {
+              if (pendingAutoCloseRef.current) {
+                scheduleAutoCloseIfConfirmed();
+              } else if (phaseRef.current !== 'confirmed') {
+                setPhaseSync('listening');
+              }
+            }
+          } else if (msg.type === 'error') {
+            setPhaseSync('error');
+            setErrorMsg(msg.error || 'ভয়েস কানেকশনে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+          }
+        } catch {
+          // ignore malformed message
+        }
+      };
+
+      ws.onerror = () => {
+        if (activeSessionRef.current) {
+          setPhaseSync('error');
+          setErrorMsg('লাইভ ভয়েস সার্ভারের সাথে সংযোগ করা যায়নি।');
+        }
+      };
+
+      ws.onclose = () => {
+        if (activeSessionRef.current && phaseRef.current === 'connecting') {
+          setPhaseSync('error');
+          setErrorMsg('লাইভ সেশন চালু করা যায়নি। আবার মাইক বাটনে চাপ দিন।');
+        }
+      };
+
+      // Mic 16kHz PCM capture loop
+      const source = inCtx.createMediaStreamSource(stream);
+      const processor = inCtx.createScriptProcessor(2048, 1, 1);
+      const silentGain = inCtx.createGain();
+      silentGain.gain.value = 0;
+
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(inCtx.destination);
+      processorRef.current = processor;
+
+      processor.onaudioprocess = (e) => {
+        if (!activeSessionRef.current) return;
+        const input = e.inputBuffer.getChannelData(0);
+
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 1) {
+          const s = input[i];
+          sumSq += s * s;
+        }
+        const rms = Math.sqrt(sumSq / input.length);
+        setMicLevel(Math.min(100, Math.round(rms * 550)));
+
+        if (liveReadyRef.current && ws.readyState === WebSocket.OPEN) {
+          const pcm16 = downsampleTo16k(input, inCtx.sampleRate);
+          ws.send(JSON.stringify({ type: 'audio', audio: int16ToBase64(pcm16) }));
+        }
+      };
+    } catch {
+      setPhaseSync('error');
+      setErrorMsg('মাইক্রোফোন অনুমতি পাওয়া যায়নি। ব্রাউজার সেটিংস থেকে মাইক অনুমতি দিন।');
+    }
+  };
+
+  // Optional quick text fallback inside modal if someone is in a super noisy spot
+  const handleManualQuickSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = typedText.trim();
+    if (!text) return;
+    setTypedText('');
+    appendOrUpdateBubble('user', text);
+    finalizeBubbles('user');
+
+    const cfg = configRef.current;
+    const parsed = fallbackParseVoiceTranscript(
+      text,
+      cfg.businessDate,
+      cfg.operators,
+      cfg.places,
+      cfg.hintKind,
+    );
+    setDraftPreview(parsed);
+    try {
+      const resp = await fetch('/api/parse-voice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transcript: text,
+          hintKind: cfg.hintKind,
+          businessDate: cfg.businessDate,
+          operators: cfg.operators.map((o) => ({ name: o.name, coaches: o.coaches })),
+          places: cfg.places,
+        }),
+      });
+      const finalParsed = resp.ok
+        ? (((await resp.json()) as { parsed?: ParsedVoiceSale }).parsed ?? parsed)
+        : parsed;
+      setDraftPreview(finalParsed);
+      const kind = finalParsed.entryKind || 'sale';
+      if (kind === 'expense' && onSaveExpense && (finalParsed.amount ?? 0) > 0) {
+        await onSaveExpense({
+          businessDate: cfg.businessDate,
+          entryType: finalParsed.expenseType || 'expense',
+          personName: finalParsed.personName || '',
+          reason: finalParsed.reason || text,
+          amount: Number(finalParsed.amount) || 0,
+        });
+        cfg.onAutoSavedSection?.('expense');
+        setSavedNotice(`খরচ সেভ হয়েছে (৳${formatTaka(Number(finalParsed.amount) || 0)})`);
+      } else if (kind === 'bikash' && onSaveBikash && (finalParsed.amount ?? 0) > 0) {
+        await onSaveBikash({
+          businessDate: cfg.businessDate,
+          entryTime: formatEntryTimestamp(new Date()),
+          note: finalParsed.bikashNote || text,
+          amount: Number(finalParsed.amount) || 0,
+        });
+        cfg.onAutoSavedSection?.('bikash');
+        setSavedNotice(`বিকাশ সেভ হয়েছে (৳${formatTaka(Number(finalParsed.amount) || 0)})`);
+      } else if ((finalParsed.totalTaka || 0) > 0) {
+        const comm = calculateRowCommission(
+          finalParsed.tickets || 1,
+          finalParsed.operator,
+          finalParsed.coachNumber,
+          cfg.operators,
+          cfg.overrides,
+        );
+        await onConfirmSave({
+          businessDate: cfg.businessDate,
+          entryDate: formatEntryTimestamp(new Date()),
+          operator: finalParsed.operator || cfg.operators[0]?.name || 'Ena',
+          coachNumber: finalParsed.coachNumber || '',
+          travelDate: finalParsed.travelDate || cfg.businessDate,
+          fromPlace: finalParsed.fromPlace || '',
+          toPlace: finalParsed.toPlace || '',
+          tickets: finalParsed.tickets || 1,
+          totalTaka: finalParsed.totalTaka || 0,
+          cashReceived: finalParsed.cashReceived ?? finalParsed.totalTaka ?? 0,
+          due: finalParsed.due || 0,
+          commission: comm,
+        });
+        cfg.onAutoSavedSection?.('sale');
+        setSavedNotice(`টিকিট সেল সেভ হয়েছে (৳${formatTaka(finalParsed.totalTaka || 0)})`);
+      }
+      setPhaseSync('confirmed');
+      appendOrUpdateBubble('assistant', 'বস, আমি কনফার্ম করে সেভ করে দিয়েছি, ধন্যবাদ।');
+      finalizeBubbles('assistant');
+    } catch {
+      setErrorMsg('টেক্সট সেভ করতে সমস্যা হয়েছে।');
+    }
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -438,537 +1038,17 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     });
   };
 
-  const persistEntry = async (entry: ParsedVoiceSale): Promise<VoiceEntryKind> => {
-    const cfg = configRef.current;
-    const kind: VoiceEntryKind = entry.entryKind || 'sale';
-
-    if (kind === 'expense' && onSaveExpense) {
-      const amt = Math.max(0, Number(entry.amount ?? entry.totalTaka) || 0);
-      await onSaveExpense({
-        businessDate: cfg.businessDate,
-        entryType: (entry.expenseType || 'expense') as ExpenseEntryType,
-        personName: (entry.personName || '').trim(),
-        reason: (entry.reason || entry.transcript || '').trim(),
-        amount: amt,
-      });
-    } else if (kind === 'bikash' && onSaveBikash) {
-      const amt = Math.max(0, Number(entry.amount ?? entry.totalTaka) || 0);
-      await onSaveBikash({
-        businessDate: cfg.businessDate,
-        entryTime: formatEntryTimestamp(new Date()),
-        note: (entry.bikashNote || entry.transcript || '').trim(),
-        amount: amt,
-      });
-    } else {
-      const tickets = Math.max(0, Number(entry.tickets) || 0);
-      const totalTaka = Math.max(0, Number(entry.totalTaka) || 0);
-      const cashReceived = Math.max(0, Number(entry.cashReceived) || 0);
-      const due = Number(entry.due) || 0;
-      const commission = calculateRowCommission(
-        tickets,
-        entry.operator,
-        entry.coachNumber,
-        cfg.operators,
-        cfg.overrides,
-      );
-
-      await onConfirmSave({
-        businessDate: cfg.businessDate,
-        entryDate: formatEntryTimestamp(new Date()),
-        operator: entry.operator.trim() || cfg.operators[0]?.name || 'Ena',
-        coachNumber: entry.coachNumber.trim(),
-        travelDate: entry.travelDate || cfg.businessDate,
-        fromPlace: entry.fromPlace.trim(),
-        toPlace: entry.toPlace.trim(),
-        tickets,
-        totalTaka,
-        cashReceived,
-        due,
-        commission,
-      });
-    }
-
-    return kind;
-  };
-
-  const applyLiveTranscriptText = (text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    latestTranscriptRef.current = clean;
-    setManualPhrase(clean);
-    setAiCorrected(false);
-
-    const cfg = configRef.current;
-    const liveParsed = fallbackParseVoiceTranscript(
-      clean,
-      cfg.businessDate,
-      cfg.operators,
-      cfg.places,
-      cfg.hintKind,
-    );
-    setDraft(liveParsed);
-  };
-
-  const parseWithServerOrFallback = async (payload: {
-    transcript?: string;
-    audioBase64?: string;
-    mimeType?: string;
-  }): Promise<ParsedVoiceSale | null> => {
-    const seq = ++requestSeqRef.current;
-    const cfg = configRef.current;
-
-    let localFallback: ParsedVoiceSale | null = null;
-    if (payload.transcript) {
-      localFallback = fallbackParseVoiceTranscript(
-        payload.transcript,
-        cfg.businessDate,
-        cfg.operators,
-        cfg.places,
-        cfg.hintKind,
-      );
-      setDraft(localFallback);
-    }
-
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(
-      () => controller.abort(),
-      payload.audioBase64 ? 22_000 : 12_000,
-    );
-
-    setParsing(true);
-    setErrorMsg('');
-
-    try {
-      const resp = await fetch('/api/parse-voice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...payload,
-          hintKind: cfg.hintKind,
-          businessDate: cfg.businessDate,
-          operators: cfg.operators.map((o) => ({ name: o.name, coaches: o.coaches })),
-          places: cfg.places,
-        }),
-      });
-
-      if (resp.ok) {
-        const data = (await resp.json()) as { parsed?: ParsedVoiceSale };
-        if (data.parsed && (seq === requestSeqRef.current || Boolean(payload.audioBase64))) {
-          const finalParsed: ParsedVoiceSale = {
-            ...data.parsed,
-            entryKind: data.parsed.entryKind || cfg.hintKind || 'sale',
-          };
-          setDraft(finalParsed);
-          if (finalParsed.transcript) {
-            latestTranscriptRef.current = finalParsed.transcript;
-            setManualPhrase(finalParsed.transcript);
-          }
-          setAiCorrected(true);
-          return finalParsed;
-        }
-      }
-
-      // If server parse failed/unavailable but we have local transcript, keep local parsed fields cleanly
-      if (localFallback) {
-        return localFallback;
-      }
-
-      if (payload.audioBase64) {
-        setErrorMsg("Didn't catch clear words — tap Speak Again or type your entry below.");
-      }
-      return null;
-    } catch {
-      if (localFallback) {
-        return localFallback;
-      }
-      if (payload.audioBase64) {
-        setErrorMsg("Network slowed down — tap Speak Again or type your entry below.");
-      }
-      return null;
-    } finally {
-      window.clearTimeout(timeoutId);
-      setParsing(false);
-    }
-  };
-
-  const stopAndFinalize = async (opts?: { autoSave?: boolean; noSpeechTimeout?: boolean }) => {
-    if (finalizingRef.current) return;
-    finalizingRef.current = true;
-    const autoSave = opts?.autoSave ?? true;
-    const noSpeechTimeout = opts?.noSpeechTimeout ?? false;
-
-    try {
-      listeningRef.current = false;
-      setListening(false);
-
-      const capturedPcm = [...pcmChunksRef.current];
-      const capturedTranscript = latestTranscriptRef.current.trim();
-      const heardVoice = speechDetectedRef.current || capturedTranscript.length > 0;
-
-      cleanupAudioHardware();
-
-      if (noSpeechTimeout && !heardVoice) {
-        setErrorMsg("Didn't hear any speech — tap Speak Again whenever ready.");
-        return;
-      }
-
-      if (!heardVoice && capturedPcm.length < 6) {
-        return;
-      }
-
-      const audioBase64 = capturedPcm.length >= 4 ? encodeWav16kBase64(capturedPcm) : '';
-      if (!audioBase64 && !capturedTranscript) {
-        return;
-      }
-
-      const resolved = await parseWithServerOrFallback({
-        audioBase64: audioBase64 || undefined,
-        mimeType: audioBase64 ? 'audio/wav' : undefined,
-        transcript: capturedTranscript || undefined,
-      });
-
-      if (!resolved) {
-        return;
-      }
-
-      if (autoSave) {
-        if (!hasSaveableContent(resolved)) {
-          setErrorMsg('Captured your words — please add or confirm the amount, then tap Save.');
-          return;
-        }
-
-        setSaving(true);
-        try {
-          const savedKind = await persistEntry(resolved);
-          configRef.current.onAutoSavedSection?.(savedKind);
-          const sectionLabel =
-            savedKind === 'expense'
-              ? 'Expenses & Person Ledger'
-              : savedKind === 'bikash'
-                ? 'Bikash'
-                : 'Ticket Sales';
-          setAutoSavedBanner(`Auto-saved to ${sectionLabel}!`);
-          setErrorMsg('');
-
-          clearAutoCloseTimer();
-          autoCloseTimerRef.current = window.setTimeout(() => {
-            setDraft(makeEmptyDraft(configRef.current.hintKind));
-            setManualPhrase('');
-            setAiCorrected(false);
-            setAutoSavedBanner('');
-            latestTranscriptRef.current = '';
-            setModalOpen(false);
-          }, 1800);
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error ? err.message : 'Failed to save entry automatically.',
-          );
-        } finally {
-          setSaving(false);
-        }
-      }
-    } finally {
-      finalizingRef.current = false;
-    }
-  };
-
-  stopAndFinalizeRef.current = stopAndFinalize;
-
-  const startBrowserSpeechBackup = () => {
-    if (!listeningRef.current || recognitionRef.current || wsReadyRef.current) return;
-    const SpeechRecCtor =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionInstance })
-        .webkitSpeechRecognition;
-
-    if (!SpeechRecCtor) return;
-
-    try {
-      const rec = new SpeechRecCtor();
-      rec.lang = configRef.current.lang;
-      rec.interimResults = true;
-      rec.continuous = true;
-      rec.maxAlternatives = 1;
-      recognitionRef.current = rec;
-
-      rec.onresult = (ev) => {
-        let combined = '';
-        for (let i = 0; i < ev.results.length; i += 1) {
-          const piece = ev.results[i]?.[0]?.transcript || '';
-          if (piece) combined += (combined ? ' ' : '') + piece;
-        }
-        const clean = combined.trim();
-        if (!clean) return;
-        speechDetectedRef.current = true;
-        setSpeechDetected(true);
-        lastSpeechAtRef.current = performance.now();
-        applyLiveTranscriptText(clean);
-      };
-
-      rec.onerror = () => {
-        // Direct 16kHz WAV capture continues seamlessly regardless of Web Speech API errors
-      };
-
-      rec.onend = () => {
-        recognitionRef.current = null;
-      };
-
-      rec.start();
-    } catch {
-      recognitionRef.current = null;
-    }
-  };
-
-  const startListening = async () => {
-    if (listeningRef.current || finalizingRef.current) return;
-
-    clearAutoCloseTimer();
-    cleanupAudioHardware();
-
-    setErrorMsg('');
-    setAutoSavedBanner('');
-    setAiCorrected(false);
-    setSpeechDetected(false);
-    setSilenceProgress(0);
-    setManualPhrase('');
-    setDraft(makeEmptyDraft(configRef.current.hintKind));
-
-    pcmChunksRef.current = [];
-    wsFinalTextRef.current = '';
-    wsInterimTextRef.current = '';
-    latestTranscriptRef.current = '';
-    speechDetectedRef.current = false;
-    loudFramesRef.current = 0;
-    ambientRmsRef.current = 0.008;
-    recordingStartAtRef.current = performance.now();
-    lastSpeechAtRef.current = performance.now();
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setErrorMsg('Microphone capture is not supported in this browser. Type your entry below.');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
-      mediaStreamRef.current = stream;
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      audioCtxRef.current = ctx;
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-
-      listeningRef.current = true;
-      setListening(true);
-
-      // Connect live Gemini Bengali transcription WebSocket
-      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${wsProtocol}//${window.location.host}/api/live-transcribe`;
-      try {
-        const ws = new WebSocket(wsUrl);
-        liveWsRef.current = ws;
-
-        ws.onmessage = (event) => {
-          if (!listeningRef.current) return;
-          try {
-            const msg = JSON.parse(String(event.data)) as {
-              type?: 'ready' | 'interim' | 'final' | 'error';
-              text?: string;
-            };
-            if (msg.type === 'ready') {
-              wsReadyRef.current = true;
-              if (recognitionRef.current) {
-                try {
-                  recognitionRef.current.stop();
-                } catch {
-                  // ignore
-                }
-                recognitionRef.current = null;
-              }
-              while (pendingWsAudioRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
-                const queued = pendingWsAudioRef.current.shift();
-                if (queued) ws.send(JSON.stringify({ audio: queued }));
-              }
-            } else if ((msg.type === 'interim' || msg.type === 'final') && msg.text) {
-              const merged = mergeLiveSegments(
-                wsFinalTextRef.current,
-                msg.text,
-                msg.type === 'final',
-              );
-              wsFinalTextRef.current = merged.nextFinal;
-              wsInterimTextRef.current = merged.nextInterim;
-              const display = [merged.nextFinal, merged.nextInterim].filter(Boolean).join(' ').trim();
-              if (display) {
-                speechDetectedRef.current = true;
-                setSpeechDetected(true);
-                lastSpeechAtRef.current = performance.now();
-                applyLiveTranscriptText(display);
-              }
-            } else if (msg.type === 'error') {
-              startBrowserSpeechBackup();
-            }
-          } catch {
-            // ignore malformed socket frame
-          }
-        };
-
-        ws.onerror = () => {
-          startBrowserSpeechBackup();
-        };
-
-        wsFallbackTimerRef.current = window.setTimeout(() => {
-          if (!wsReadyRef.current && listeningRef.current) {
-            startBrowserSpeechBackup();
-          }
-        }, 900);
-      } catch {
-        startBrowserSpeechBackup();
-      }
-
-      // Raw PCM 16kHz pipeline (works reliably across Android, iOS, and Desktop)
-      const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(2048, 1, 1);
-      const silentGain = ctx.createGain();
-      silentGain.gain.value = 0;
-
-      source.connect(processor);
-      processor.connect(silentGain);
-      silentGain.connect(ctx.destination);
-      processorRef.current = processor;
-
-      processor.onaudioprocess = (e) => {
-        if (!listeningRef.current) return;
-        const input = e.inputBuffer.getChannelData(0);
-
-        // Compute RMS energy
-        let sumSq = 0;
-        for (let i = 0; i < input.length; i += 1) {
-          const s = input[i];
-          sumSq += s * s;
-        }
-        const rms = Math.sqrt(sumSq / input.length);
-        const levelPct = Math.min(100, Math.round(rms * 550));
-        setMicLevel(levelPct);
-
-        // Calibrate room noise floor during initial 380ms
-        const elapsed = performance.now() - recordingStartAtRef.current;
-        if (elapsed < 380) {
-          ambientRmsRef.current = Math.min(
-            0.028,
-            ambientRmsRef.current * 0.75 + rms * 0.25,
-          );
-        } else {
-          const threshold = Math.max(0.015, ambientRmsRef.current * 2.2);
-          if (rms > threshold) {
-            loudFramesRef.current += 1;
-            if (loudFramesRef.current >= 2) {
-              if (!speechDetectedRef.current) {
-                speechDetectedRef.current = true;
-                setSpeechDetected(true);
-              }
-              lastSpeechAtRef.current = performance.now();
-            }
-          } else {
-            loudFramesRef.current = 0;
-          }
-        }
-
-        // Convert to 16kHz PCM for both WAV upload and live WebSocket streaming
-        const pcm16 = downsampleTo16k(input, ctx.sampleRate);
-        pcmChunksRef.current.push(pcm16);
-
-        const ws = liveWsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const b64 = int16ToBase64(pcm16);
-          if (wsReadyRef.current) {
-            ws.send(JSON.stringify({ audio: b64 }));
-          } else if (pendingWsAudioRef.current.length < 18) {
-            pendingWsAudioRef.current.push(b64);
-          }
-        }
-      };
-
-      // Automatic End-of-Speech Silence Detector (VAD)
-      vadTimerRef.current = window.setInterval(() => {
-        if (!listeningRef.current || finalizingRef.current) return;
-        const now = performance.now();
-        const totalElapsed = now - recordingStartAtRef.current;
-
-        if (speechDetectedRef.current) {
-          const silenceMs = now - lastSpeechAtRef.current;
-          if (silenceMs > 300) {
-            setSilenceProgress(Math.min(100, Math.round(((silenceMs - 300) / 1050) * 100)));
-          } else {
-            setSilenceProgress(0);
-          }
-
-          if (silenceMs >= 1350 || totalElapsed >= 20_000) {
-            void stopAndFinalizeRef.current({ autoSave: true });
-          }
-        } else if (totalElapsed >= 8500) {
-          void stopAndFinalizeRef.current({ autoSave: false, noSpeechTimeout: true });
-        }
-      }, 120);
-    } catch {
-      cleanupAudioHardware();
-      listeningRef.current = false;
-      setListening(false);
-      setErrorMsg('Microphone permission denied or unavailable. Type your entry below.');
-    }
-  };
-
   const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.currentTarget.releasePointerCapture(e.pointerId);
     const wasMoved = dragState.current.moved;
     dragState.current.dragging = false;
     if (!wasMoved) {
-      clearAutoCloseTimer();
       setModalOpen(true);
-      setErrorMsg('');
-      setAutoSavedBanner('');
-      void startListening();
+      void startLiveConversation();
     }
   };
 
-  const handleConfirm = async () => {
-    if (saving) return;
-    clearAutoCloseTimer();
-    setSaving(true);
-    try {
-      const savedKind = await persistEntry(draft);
-      configRef.current.onAutoSavedSection?.(savedKind);
-      setDraft(makeEmptyDraft(configRef.current.hintKind));
-      setManualPhrase('');
-      setAiCorrected(false);
-      setAutoSavedBanner('');
-      latestTranscriptRef.current = '';
-      setModalOpen(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const draftComm = calculateRowCommission(
-    Number(draft.tickets) || 0,
-    draft.operator,
-    draft.coachNumber,
-    operators,
-    overrides,
-  );
-
-  const activeKind: VoiceEntryKind = draft.entryKind || 'sale';
+  const activeLevel = phase === 'speaking' ? outputLevel : micLevel;
 
   return (
     <>
@@ -979,10 +1059,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         style={{ left: pos.x, top: pos.y, touchAction: 'none' }}
-        title="Voice Entry Assistant (Tap to speak, Drag to move)"
-        aria-label="Open Voice Entry Assistant"
-        className={`fixed z-40 w-14 h-14 rounded-full text-white shadow-xl border-2 border-amber-300 flex items-center justify-center cursor-grab active:cursor-grabbing select-none ${
-          listening
+        title="বাংলা ভয়েস অ্যাসিস্ট্যান্ট (ট্যাপ করে কথা বলুন)"
+        aria-label="Open Bengali Live Voice Assistant"
+        className={`fixed z-40 w-14 h-14 rounded-full text-white shadow-xl border-2 border-amber-300 flex items-center justify-center cursor-grab active:cursor-grabbing select-none transition-colors ${
+          modalOpen && (phase === 'listening' || phase === 'speaking')
             ? 'bg-red-600 animate-pulse'
             : 'bg-emerald-700 hover:bg-emerald-800'
         }`}
@@ -990,490 +1070,291 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         <Mic className="w-6 h-6" />
       </button>
 
-      {/* Voice Entry Modal (Bottom Sheet on Mobile, Centered Dialog on Desktop) */}
+      {/* Two-Way Bengali Gemini Live Voice Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end md:items-center justify-center md:p-4">
-          <div className="bg-white border-t md:border border-slate-300 rounded-t-3xl md:rounded-sm shadow-2xl w-full max-w-2xl overflow-hidden max-h-[92vh] flex flex-col">
-            {/* Mobile Sheet Drag Handle */}
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-end md:items-center justify-center md:p-4">
+          <div className="bg-slate-900 text-white border-t md:border border-amber-400/50 rounded-t-3xl md:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden max-h-[92vh] flex flex-col">
+            {/* Mobile Sheet Handle */}
             <div className="md:hidden pt-2.5 pb-1 flex justify-center bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a]">
               <div className="w-12 h-1.5 rounded-full bg-amber-200/70" />
             </div>
 
-            <div className="px-4 py-3 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] text-white border-b-2 border-amber-400 flex items-center justify-between gap-2 shrink-0">
+            {/* Header */}
+            <div className="px-4 py-3 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b border-amber-400/50 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
-                <h2 className="text-base font-bold text-amber-100 truncate">
-                  Smart Bengali Voice AI (Hands-Free)
-                </h2>
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-amber-100 truncate">
+                    বাংলা লাইভ ভয়েস অ্যাসিস্ট্যান্ট
+                  </h2>
+                  <p className="text-[11px] text-amber-200/90 truncate">
+                    দুই-মুখী সরাসরি কথা বলুন · টিকিট, খরচ ও বিকাশ
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  clearAutoCloseTimer();
-                  cleanupAudioHardware();
-                  listeningRef.current = false;
-                  setListening(false);
-                  setModalOpen(false);
-                }}
-                aria-label="Close voice assistant"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/90 hover:text-white rounded-full cursor-pointer shrink-0"
-              >
-                <X className="w-6 h-6" />
-              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next =
+                      voiceName === 'bn-in-assistant-1'
+                        ? 'bn-in-podcaster-1'
+                        : 'bn-in-assistant-1';
+                    setVoiceName(next);
+                    if (activeSessionRef.current) {
+                      void startLiveConversation(next);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-bold bg-emerald-950/70 hover:bg-emerald-900 border border-amber-300/60 text-amber-100 rounded-lg cursor-pointer"
+                  title="কণ্ঠ পরিবর্তন করুন"
+                >
+                  {voiceName === 'bn-in-assistant-1' ? 'নারী কণ্ঠ' : 'পুরুষ কণ্ঠ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeConversation(false)}
+                  aria-label="Close voice assistant"
+                  className="min-w-[42px] min-h-[42px] flex items-center justify-center text-white/90 hover:text-white rounded-full cursor-pointer"
+                >
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
             </div>
 
-            <div className="p-4 md:p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Language + Auto-Listening Control */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <label htmlFor="voice-lang" className="text-sm font-semibold text-slate-800 shrink-0">
-                    Speech:
-                  </label>
-                  <select
-                    id="voice-lang"
-                    value={lang}
-                    onChange={(e) => setLang(e.target.value as 'bn-BD' | 'en-US' | 'hi-IN')}
-                    className="flex-1 sm:flex-initial min-h-[44px] px-3 py-2 text-sm font-medium border border-slate-300 rounded-xl md:rounded-sm bg-white text-slate-900"
-                  >
-                    <option value="bn-BD">বাংলা (Bengali)</option>
-                    <option value="en-US">English</option>
-                    <option value="hi-IN">हिन्दी (Hindi)</option>
-                  </select>
-                </div>
+            {/* Voice Orb & Animated Status */}
+            <div className="px-4 pt-6 pb-4 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 to-slate-950 shrink-0">
+              <div className="relative flex items-center justify-center w-36 h-36">
+                {/* Outer animated wave rings */}
+                {(phase === 'listening' || phase === 'speaking') && (
+                  <>
+                    <div
+                      className={`absolute inset-0 rounded-full transition-transform duration-150 ${
+                        phase === 'speaking'
+                          ? 'bg-amber-400/20 border border-amber-300/40'
+                          : 'bg-emerald-400/20 border border-emerald-300/40'
+                      }`}
+                      style={{
+                        transform: `scale(${1 + (activeLevel / 100) * 0.42})`,
+                      }}
+                    />
+                    <div
+                      className={`absolute inset-3 rounded-full transition-transform duration-100 ${
+                        phase === 'speaking' ? 'bg-amber-400/25' : 'bg-emerald-400/25'
+                      }`}
+                      style={{
+                        transform: `scale(${1 + (activeLevel / 100) * 0.25})`,
+                      }}
+                    />
+                  </>
+                )}
 
-                {!listening ? (
+                {/* Core Orb */}
+                <div
+                  className={`relative z-10 w-24 h-24 rounded-full flex items-center justify-center shadow-2xl border-2 transition-all duration-200 ${
+                    phase === 'confirmed'
+                      ? 'bg-emerald-600 border-emerald-200'
+                      : phase === 'speaking'
+                        ? 'bg-gradient-to-br from-amber-500 to-emerald-600 border-amber-200'
+                        : phase === 'listening'
+                          ? 'bg-gradient-to-br from-emerald-500 to-teal-700 border-emerald-200'
+                          : phase === 'error'
+                            ? 'bg-red-700 border-red-300'
+                            : 'bg-slate-800 border-amber-400/60'
+                  }`}
+                >
+                  {phase === 'connecting' || phase === 'saving' ? (
+                    <Loader2 className="w-10 h-10 text-amber-200 animate-spin" />
+                  ) : phase === 'speaking' ? (
+                    <Volume2 className="w-10 h-10 text-white animate-pulse" />
+                  ) : phase === 'confirmed' ? (
+                    <CheckCircle2 className="w-10 h-10 text-white" />
+                  ) : phase === 'error' ? (
+                    <MicOff className="w-9 h-9 text-red-100" />
+                  ) : (
+                    <Mic className="w-10 h-10 text-white" />
+                  )}
+                </div>
+              </div>
+
+              {/* Equalizer Bars */}
+              <div className="mt-3 h-6 flex items-center justify-center gap-1.5">
+                {[0.45, 0.85, 1.0, 0.75, 0.5, 0.9, 0.6].map((weight, idx) => {
+                  const barHeight =
+                    phase === 'listening' || phase === 'speaking'
+                      ? Math.max(6, Math.min(24, 6 + activeLevel * 0.2 * weight))
+                      : 5;
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-1.5 rounded-full transition-all duration-100 ${
+                        phase === 'speaking'
+                          ? 'bg-amber-400'
+                          : phase === 'listening'
+                            ? 'bg-emerald-400'
+                            : 'bg-slate-600'
+                      }`}
+                      style={{ height: `${barHeight}px` }}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Status Label */}
+              <div className="mt-2 text-center">
+                <p className="text-sm font-bold text-amber-100">
+                  {phase === 'connecting' && 'কানেক্ট হচ্ছে... একটু অপেক্ষা করুন'}
+                  {phase === 'listening' && 'বস, বলুন — আমি শুনছি...'}
+                  {phase === 'speaking' && 'অ্যাসিস্ট্যান্ট বাংলায় উত্তর দিচ্ছে...'}
+                  {phase === 'saving' && 'আপনার হিসাব সেভ করা হচ্ছে...'}
+                  {phase === 'confirmed' && 'কনফার্ম ও সেভ সম্পন্ন হয়েছে!'}
+                  {phase === 'error' && 'সংযোগ বিচ্ছিন্ন হয়েছে'}
+                </p>
+              </div>
+            </div>
+
+            {/* Conversation Transcript Feed & Live Preview Card */}
+            <div
+              ref={chatScrollRef}
+              className="px-4 py-3 space-y-3 overflow-y-auto flex-1 bg-slate-950/90 border-t border-slate-800"
+            >
+              {messages.length === 0 && !errorMsg && (
+                <div className="text-center py-4 text-xs text-slate-400">
+                  যেমন বলুন: &ldquo;এনা ৭৯২ আজকে ঢাকা থেকে ফেনী ২টা টিকিট ১২০০ টাকা&rdquo;, &ldquo;চা নাস্তা ৮০ টাকা খরচ&rdquo;, &ldquo;বিকাশে ৫০০ টাকা পাবে&rdquo;, অথবা &ldquo;আজকে মোট বাকি কত?&rdquo;
+                </div>
+              )}
+
+              {messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-sm leading-relaxed ${
+                      m.role === 'user'
+                        ? 'bg-emerald-700 text-white rounded-br-sm'
+                        : 'bg-slate-800 border border-amber-400/30 text-amber-50 rounded-bl-sm'
+                    }`}
+                  >
+                    <div className="text-[10px] font-bold opacity-75 mb-0.5">
+                      {m.role === 'user' ? 'আপনি (বস)' : 'অ্যাসিস্ট্যান্ট'}
+                    </div>
+                    <div>{m.text}</div>
+                  </div>
+                </div>
+              ))}
+
+              {/* Saved Banner */}
+              {savedNotice && (
+                <div className="p-3 bg-emerald-900/70 border border-emerald-400 rounded-xl flex items-center gap-2 text-sm font-bold text-emerald-100">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
+                  <span>{savedNotice}</span>
+                </div>
+              )}
+
+              {/* Live Entry Preview Card */}
+              {draftPreview && (
+                <div className="p-3 bg-slate-900 border border-slate-700 rounded-xl space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-300">
+                      {draftPreview.entryKind === 'expense'
+                        ? 'খরচ / ব্যক্তি হিসাব'
+                        : draftPreview.entryKind === 'bikash'
+                          ? 'বিকাশ হিসাব'
+                          : 'টিকিট সেল'}
+                    </span>
+                    <span className="font-mono-num text-emerald-300 font-bold">
+                      ৳
+                      {formatTaka(
+                        draftPreview.entryKind === 'sale'
+                          ? draftPreview.totalTaka
+                          : draftPreview.amount ?? 0,
+                      )}
+                    </span>
+                  </div>
+
+                  {draftPreview.entryKind === 'sale' ? (
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-200">
+                      <div>অপারেটর: <strong>{draftPreview.operator || '—'}</strong></div>
+                      <div>কোচ: <strong>{draftPreview.coachNumber || '—'}</strong></div>
+                      <div>তারিখ: <strong>{formatDisplayDate(draftPreview.travelDate)}</strong></div>
+                      <div>টিকিট: <strong className="font-mono-num">{draftPreview.tickets}</strong></div>
+                      <div className="col-span-2">
+                        রুট: <strong>{draftPreview.fromPlace || '—'} → {draftPreview.toPlace || '—'}</strong>
+                      </div>
+                      <div>নগদ: <strong className="font-mono-num">৳{formatTaka(draftPreview.cashReceived)}</strong></div>
+                      <div>বাকি: <strong className="font-mono-num">৳{formatTaka(draftPreview.due)}</strong></div>
+                    </div>
+                  ) : draftPreview.entryKind === 'expense' ? (
+                    <div className="text-slate-200 space-y-0.5">
+                      <div>ধরন: <strong>{draftPreview.expenseType || 'expense'}</strong></div>
+                      {draftPreview.personName && (
+                        <div>ব্যক্তি: <strong>{draftPreview.personName}</strong></div>
+                      )}
+                      <div>কারণ: <strong>{draftPreview.reason || '—'}</strong></div>
+                    </div>
+                  ) : (
+                    <div className="text-slate-200">
+                      নোট: <strong>{draftPreview.bikashNote || '—'}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="p-3 bg-red-950/70 border border-red-400/60 rounded-xl text-xs text-red-100 flex items-center justify-between gap-2">
+                  <span>{errorMsg}</span>
                   <button
                     type="button"
-                    disabled={parsing || saving}
-                    onClick={() => void startListening()}
-                    className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-base md:text-sm font-bold rounded-xl md:rounded-sm flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
+                    onClick={() => void startLiveConversation()}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded-lg cursor-pointer shrink-0"
                   >
-                    <Mic className="w-5 h-5" />
-                    Speak Again
+                    আবার চেষ্টা
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Controls: Quick Type Fallback + End Call */}
+            <div className="p-3 bg-slate-900 border-t border-slate-800 space-y-2.5 shrink-0">
+              <form onSubmit={(e) => void handleManualQuickSend(e)} className="flex gap-2">
+                <input
+                  type="text"
+                  value={typedText}
+                  onChange={(e) => setTypedText(e.target.value)}
+                  placeholder="শব্দ বেশি থাকলে লিখেও সেভ করতে পারেন..."
+                  className="flex-1 min-h-[42px] px-3 py-2 text-sm bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-400 outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!typedText.trim()}
+                  aria-label="Send text"
+                  className="min-w-[44px] min-h-[42px] px-3 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white rounded-xl flex items-center justify-center cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+
+              <div className="flex items-center justify-center gap-3">
+                {phase === 'error' ? (
+                  <button
+                    type="button"
+                    onClick={() => void startLiveConversation()}
+                    className="flex-1 min-h-[46px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" />
+                    আবার কথা বলুন
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void stopAndFinalize({ autoSave: true })}
-                    className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-base md:text-sm font-bold rounded-xl md:rounded-sm flex items-center justify-center gap-2 cursor-pointer animate-pulse shadow-sm"
+                    onClick={() => closeConversation(false)}
+                    className="flex-1 min-h-[46px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Square className="w-4 h-4 fill-current" />
-                    Listening... (Auto-stops when done)
+                    <PhoneOff className="w-4 h-4" />
+                    কথোপকথন বন্ধ করুন
                   </button>
                 )}
-              </div>
-
-              {/* Real-time Mic Level + Auto-Stop Silence Bar */}
-              {listening && (
-                <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl md:rounded-sm space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-950 gap-2">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                      {silenceProgress > 15
-                        ? 'Finished speaking detected — auto-parsing & saving...'
-                        : speechDetected
-                          ? 'Hearing Bengali voice... pause briefly when done'
-                          : 'Mic ready — speak now in Bengali (or English)...'}
-                    </span>
-                    <span className="font-mono-num shrink-0">{micLevel}%</span>
-                  </div>
-                  <div className="h-2 bg-emerald-200 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-600 transition-all duration-100"
-                      style={{ width: `${Math.max(8, micLevel)}%` }}
-                    />
-                  </div>
-                  {silenceProgress > 0 && (
-                    <div className="h-1.5 bg-amber-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-amber-500 transition-all duration-100"
-                        style={{ width: `${silenceProgress}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* AI Parsing / Saving Progress Indicator */}
-              {(parsing || saving) && (
-                <div className="p-3 bg-blue-50 border border-blue-300 rounded-xl md:rounded-sm text-xs font-bold text-blue-950 flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
-                  <span>
-                    {saving
-                      ? 'Saving entry automatically to your ledger...'
-                      : 'AI understanding your Bengali speech & filling all fields...'}
-                  </span>
-                </div>
-              )}
-
-              {/* Zero-Tap Auto-Saved Confirmation Banner */}
-              {autoSavedBanner && (
-                <div className="p-3.5 bg-emerald-100 border-2 border-emerald-500 rounded-xl md:rounded-sm flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-950">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <span>{autoSavedBanner}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearAutoCloseTimer();
-                        void startListening();
-                      }}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-bold bg-emerald-700 text-white rounded-lg cursor-pointer inline-flex items-center gap-1"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Speak Next
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearAutoCloseTimer();
-                        setAutoSavedBanner('');
-                      }}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-emerald-400 text-emerald-900 rounded-lg cursor-pointer"
-                    >
-                      Keep Open
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Live Recognized Speech Box */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="voice-phrase-input" className="text-xs font-bold text-slate-700">
-                    Live recognized speech:
-                  </label>
-                  <div className="flex items-center gap-2">
-                    {parsing && (
-                      <span className="text-xs font-semibold text-emerald-700">
-                        AI parsing...
-                      </span>
-                    )}
-                    {!parsing && aiCorrected && (
-                      <span className="text-xs font-semibold text-emerald-800">
-                        AI corrected &amp; filled
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="voice-phrase-input"
-                    type="text"
-                    value={manualPhrase}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setManualPhrase(val);
-                      setAiCorrected(false);
-                      latestTranscriptRef.current = val;
-                      if (val.trim()) {
-                        const cfg = configRef.current;
-                        setDraft(
-                          fallbackParseVoiceTranscript(
-                            val,
-                            cfg.businessDate,
-                            cfg.operators,
-                            cfg.places,
-                            cfg.hintKind,
-                          ),
-                        );
-                      }
-                    }}
-                    placeholder="যেমন: এনা ৭৯২ ঢাকা থেকে ফেনী ২টা টিকিট ১২০০ টাকা, অথবা চা নাস্তা ৮০, অথবা বিকাশ ৫০০"
-                    className="flex-1 min-h-[48px] md:min-h-[40px] px-3 py-2 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm outline-none focus:border-emerald-600"
-                  />
-                  {!listening && (
-                    <button
-                      type="button"
-                      disabled={parsing || !manualPhrase.trim()}
-                      onClick={() => void parseWithServerOrFallback({ transcript: manualPhrase })}
-                      className="min-h-[48px] md:min-h-[40px] px-4 py-2 text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl md:rounded-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {parsing ? 'Fixing...' : 'Re-Parse Text'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {errorMsg && (
-                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl md:rounded-sm text-xs font-medium text-amber-950 flex items-center gap-2">
-                  <MicOff className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
-              {/* Intent Switcher + Live Auto-Filled Fields */}
-              <div className="border border-slate-300 rounded-2xl md:rounded-sm overflow-hidden">
-                <div className="px-3 py-2.5 bg-slate-100 border-b border-slate-300 flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900">
-                      {draft.transcript
-                        ? `Understood: “${draft.transcript}”`
-                        : 'Live Entry Fields (auto-fills & saves automatically)'}
-                    </span>
-                  </div>
-                  {draft.correctionNote && (
-                    <div className="text-xs text-emerald-800 font-medium">
-                      {draft.correctionNote}
-                    </div>
-                  )}
-                  <div className="grid grid-cols-3 gap-1.5 bg-slate-200/80 p-1 rounded-xl md:rounded-sm">
-                    <button
-                      type="button"
-                      onClick={() => setDraft((d) => ({ ...d, entryKind: 'sale' }))}
-                      className={`min-h-[40px] px-2 py-1.5 text-xs font-bold rounded-lg md:rounded-sm cursor-pointer transition-colors ${
-                        activeKind === 'sale'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-700 hover:bg-white/70'
-                      }`}
-                    >
-                      Ticket Sale
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!onSaveExpense}
-                      onClick={() => setDraft((d) => ({ ...d, entryKind: 'expense' }))}
-                      className={`min-h-[40px] px-2 py-1.5 text-xs font-bold rounded-lg md:rounded-sm cursor-pointer transition-colors disabled:opacity-40 ${
-                        activeKind === 'expense'
-                          ? 'bg-purple-600 text-white shadow-sm'
-                          : 'text-slate-700 hover:bg-white/70'
-                      }`}
-                    >
-                      Expense
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!onSaveBikash}
-                      onClick={() => setDraft((d) => ({ ...d, entryKind: 'bikash' }))}
-                      className={`min-h-[40px] px-2 py-1.5 text-xs font-bold rounded-lg md:rounded-sm cursor-pointer transition-colors disabled:opacity-40 ${
-                        activeKind === 'bikash'
-                          ? 'bg-rose-600 text-white shadow-sm'
-                          : 'text-slate-700 hover:bg-white/70'
-                      }`}
-                    >
-                      Bikash
-                    </button>
-                  </div>
-                </div>
-
-                {activeKind === 'sale' && (
-                  <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-white">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Operator</label>
-                      <input
-                        type="text"
-                        value={draft.operator}
-                        onChange={(e) => setDraft({ ...draft, operator: e.target.value })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Coach Number</label>
-                      <input
-                        type="text"
-                        value={draft.coachNumber}
-                        onChange={(e) => setDraft({ ...draft, coachNumber: e.target.value })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div className="col-span-2 sm:col-span-1">
-                      <label className="block font-bold text-slate-700 mb-1">Travel Date</label>
-                      <div className="h-[46px] md:h-9 border border-slate-300 rounded-xl md:rounded-sm bg-white overflow-hidden">
-                        <ExcelDateCell
-                          value={draft.travelDate}
-                          ariaLabel="Voice travel date"
-                          onChange={(val) => setDraft({ ...draft, travelDate: val })}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">From</label>
-                      <input
-                        type="text"
-                        value={draft.fromPlace}
-                        onChange={(e) => setDraft({ ...draft, fromPlace: e.target.value })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">To</label>
-                      <input
-                        type="text"
-                        value={draft.toPlace}
-                        onChange={(e) => setDraft({ ...draft, toPlace: e.target.value })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Tickets</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={draft.tickets}
-                        onChange={(e) => setDraft({ ...draft, tickets: Number(e.target.value) || 0 })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Total Taka (৳)</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={draft.totalTaka}
-                        onChange={(e) => setDraft({ ...draft, totalTaka: Number(e.target.value) || 0 })}
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Cash Received (৳)</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={draft.cashReceived}
-                        onChange={(e) =>
-                          setDraft({ ...draft, cashReceived: Number(e.target.value) || 0 })
-                        }
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Due (Manual)</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        value={draft.due ?? 0}
-                        onChange={(e) =>
-                          setDraft({ ...draft, due: Number(e.target.value) || 0 })
-                        }
-                        className="w-full min-h-[46px] md:min-h-[36px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div className="flex flex-col justify-end pb-1 font-mono-num text-slate-900 col-span-2 sm:col-span-3">
-                      <div className="text-sm">
-                        Commission: <strong className="text-emerald-800">৳{formatTaka(draftComm)}</strong>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeKind === 'expense' && (
-                  <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Type</label>
-                      <select
-                        value={draft.expenseType || 'expense'}
-                        onChange={(e) =>
-                          setDraft({ ...draft, expenseType: e.target.value as ExpenseEntryType })
-                        }
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm bg-white"
-                      >
-                        <option value="expense">Expense (Cash Out)</option>
-                        <option value="given">Given to Person (Out)</option>
-                        <option value="taken">Taken from Person (In)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Amount (৳)</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={draft.amount ?? draft.totalTaka ?? 0}
-                        onChange={(e) =>
-                          setDraft({ ...draft, amount: Number(e.target.value) || 0 })
-                        }
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Person Name</label>
-                      <input
-                        type="text"
-                        value={draft.personName || ''}
-                        onChange={(e) => setDraft({ ...draft, personName: e.target.value })}
-                        placeholder="Optional"
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Reason / Note</label>
-                      <input
-                        type="text"
-                        value={draft.reason || ''}
-                        onChange={(e) => setDraft({ ...draft, reason: e.target.value })}
-                        placeholder="e.g. Tea, Advance"
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {activeKind === 'bikash' && (
-                  <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Note (Optional)</label>
-                      <input
-                        type="text"
-                        value={draft.bikashNote || ''}
-                        onChange={(e) => setDraft({ ...draft, bikashNote: e.target.value })}
-                        placeholder="e.g. Ticket due / Cash out"
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">
-                        Amount Owed to Bikash (৳)
-                      </label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={draft.amount ?? draft.totalTaka ?? 0}
-                        onChange={(e) =>
-                          setDraft({ ...draft, amount: Number(e.target.value) || 0 })
-                        }
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base md:text-sm font-mono-num text-slate-950 border border-slate-300 rounded-xl md:rounded-sm"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="px-3.5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearAutoCloseTimer();
-                      setAutoSavedBanner('');
-                      setDraft(makeEmptyDraft(hintKind));
-                      setManualPhrase('');
-                      setAiCorrected(false);
-                      latestTranscriptRef.current = '';
-                    }}
-                    className="min-h-[46px] md:min-h-[36px] px-4 py-2 text-sm md:text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-xl md:rounded-sm hover:bg-slate-100 cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleConfirm()}
-                    className="flex-1 sm:flex-initial min-h-[48px] md:min-h-[36px] px-5 py-2 text-base md:text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl md:rounded-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    <Check className="w-4 h-4" />
-                    {saving
-                      ? 'Saving...'
-                      : activeKind === 'expense'
-                        ? 'Save Expense'
-                        : activeKind === 'bikash'
-                          ? 'Save Bikash'
-                          : 'Save Row'}
-                  </button>
-                </div>
               </div>
             </div>
           </div>

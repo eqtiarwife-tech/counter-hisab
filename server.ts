@@ -5,7 +5,16 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { GoogleGenAI, Modality, ThinkingLevel, Type } from '@google/genai';
+import {
+  Behavior,
+  FunctionDeclaration,
+  GoogleGenAI,
+  InteractionStatus,
+  LiveServerMessage,
+  Modality,
+  ThinkingLevel,
+  Type,
+} from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -325,9 +334,372 @@ CRITICAL RULES (Context Guessing & Auto-Correction):
   }
 });
 
+interface LiveLedgerContext {
+  businessDate?: string;
+  hintKind?: string;
+  voiceName?: string;
+  operators?: Array<{ name: string; coaches: string[]; defaultCommission: number }>;
+  overrides?: Array<{ operatorName: string; coachNumber: string; rate: number }>;
+  places?: string[];
+  sales?: Array<{
+    operator: string;
+    coachNumber: string;
+    travelDate: string;
+    fromPlace: string;
+    toPlace: string;
+    tickets: number;
+    totalTaka: number;
+    cashReceived: number;
+    due: number;
+    commission: number;
+  }>;
+  expenses?: Array<{
+    entryType: string;
+    personName: string;
+    reason: string;
+    amount: number;
+  }>;
+  bikashEntries?: Array<{
+    entryTime: string;
+    note: string;
+    amount: number;
+  }>;
+  totals?: {
+    totalTickets?: number;
+    totalSales?: number;
+    totalCashReceived?: number;
+    totalDue?: number;
+    totalCommission?: number;
+    totalExpensesOut?: number;
+    totalTakenIn?: number;
+    cashInHand?: number;
+    bikashTotal?: number;
+    openingCash?: number;
+  };
+}
+
+function buildLiveAssistantSystemInstruction(ctx: LiveLedgerContext): string {
+  const bizDate = ctx.businessDate || new Date().toISOString().slice(0, 10);
+  return `You are a smart, friendly, real-time Bengali voice assistant for the bus ticket counter accounting app "কাউন্টার হিসাব নিকাশ" (Counter Hisab Nikash).
+Always converse naturally, clearly, and politely in Bangladeshi Bengali (বাংলা). Address the user respectfully as "বস" (Boss).
+
+LIVE COUNTER CONTEXT (Business Date: ${bizDate}):
+- Active UI tab hint: ${ctx.hintKind || 'sale'}
+- Bus Operators & Coaches: ${JSON.stringify(ctx.operators || [])}
+- Commission Overrides: ${JSON.stringify(ctx.overrides || [])}
+- Known Places/Routes: ${JSON.stringify(ctx.places || [])}
+- Live Today's Totals: ${JSON.stringify(ctx.totals || {})}
+- Today's Ticket Sales Rows: ${JSON.stringify((ctx.sales || []).slice(-30))}
+- Today's Expenses & Person Ledger Rows: ${JSON.stringify((ctx.expenses || []).slice(-30))}
+- Today's Bikash Rows (kept strictly separate from Cash in Hand & Live Summary): ${JSON.stringify((ctx.bikashEntries || []).slice(-30))}
+
+CONVERSATION & ACTION RULES:
+1. GREETING: At the very start of the conversation, greet warmly in Bengali right away: "বস, কীভাবে সাহায্য করতে পারি?" (or very close).
+2. SPEECH CORRECTION & SMART REASONING: The Boss may speak fast in Bengali with regional accent, counter noise, or network glitches. Always infer the most likely bus operator (e.g., "এনা/হেনা/ইনা" -> "Ena", "লাল সবুজ/সবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল/ইম্পি" -> "Imperial"), coach number (e.g., "২০৫ চিটাগং" -> "205 CTG", "৭৯২" -> "792"), route/places ("ঢাকা" -> "Dhaka", "ফেনী" -> "Feni", "চট্টগ্রাম/চিটাগং" -> "Chattogram", "কক্সবাজার/কক্স" -> "Cox's Bazar", "কুমিল্লা" -> "Comilla", "সিলেট" -> "Sylhet", "নোয়াখালী" -> "Noakhali"), travel date relative to ${bizDate} ("আজ"=today, "কাল/আগামীকাল"=+1 day, "পরশু"=+2 days, "১৫ তারিখ"=15th), and Bengali numbers ("সাড়ে পাঁচশো"=550, "বারোশো"=1200, "দেড় হাজার"=1500).
+3. PREVIEW LIVE FIELDS: As soon as you understand entry fields (even partially), call "preview_draft_fields" so Boss sees them live on the card.
+4. MISSING INFO OR UNCLEAR SPEECH — ASK BEFORE SAVING:
+   - Never save an incomplete entry! If key details are missing (for Ticket Sale: fare/amount or coach number; for Expense: amount or reason; for Bikash: amount), ask a brief, clear follow-up question in Bengali (e.g., "বস, কোচ নাম্বার আর ভাড়া কত টাকা হবে?" or "বস, কত টাকা খরচ হয়েছে?").
+   - If the speech was muffled/unclear and you are unsure whether you heard a number, coach, or operator right, repeat what you understood in Bengali and ask to confirm before calling a save tool (e.g., "বস, আমি বুঝলাম এনা ৭৯২ কোচে ১টা টিকিট আজকের তারিখে ৬০০ টাকা — এটা কি কনফার্ম করে সেভ করবো?").
+   - Once Boss confirms (e.g., "হ্যাঁ / ঠিক আছে / কনফার্ম / সেভ করো") OR gave complete clear details without ambiguity, immediately call the right save tool ("save_ticket_sale", "save_expense_entry", or "save_bikash_entry").
+5. ACCOUNTING ACCURACY RULES:
+   - NEVER auto-calculate due = totalTaka - cashReceived. Due MUST default to 0 unless Boss explicitly mentions due ("বাকি ... টাকা").
+   - If cashReceived is not separately spoken on a ticket sale, set cashReceived = totalTaka.
+   - Bikash entries go ONLY to "save_bikash_entry" and never affect Cash in Hand or Live Summary totals.
+6. QUESTIONS & QUERIES: If Boss asks questions like "আজকে মোট বাকি কত?", "হাতে ক্যাশ কত আছে?", "এনায় কয়টা টিকিট হইছে?", "বিকাশে কত পাওনা?", call "get_ledger_report" (or read Live Totals) and answer clearly and concisely in Bengali with exact numbers. Do NOT close the session after answering a question unless Boss asks to stop.
+7. CLOSING AFTER SAVE: When "save_ticket_sale", "save_expense_entry", or "save_bikash_entry" returns ok=true, warmly say in Bengali: "বস, আমি কনফার্ম করে সেভ করে দিয়েছি, ধন্যবাদ।" and stop speaking so the mic closes automatically.`;
+}
+
+const liveAssistantTools: FunctionDeclaration[] = [
+  {
+    name: 'preview_draft_fields',
+    description:
+      'Updates the visual preview card on the user screen with currently understood entry fields before saving.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        entryKind: { type: Type.STRING, enum: ['sale', 'expense', 'bikash'] },
+        operator: { type: Type.STRING },
+        coachNumber: { type: Type.STRING },
+        travelDate: { type: Type.STRING, description: 'YYYY-MM-DD' },
+        fromPlace: { type: Type.STRING },
+        toPlace: { type: Type.STRING },
+        tickets: { type: Type.NUMBER },
+        totalTaka: { type: Type.NUMBER },
+        cashReceived: { type: Type.NUMBER },
+        due: { type: Type.NUMBER },
+        expenseType: { type: Type.STRING, enum: ['expense', 'given', 'taken'] },
+        personName: { type: Type.STRING },
+        reason: { type: Type.STRING },
+        bikashNote: { type: Type.STRING },
+        amount: { type: Type.NUMBER },
+      },
+      required: ['entryKind'],
+    },
+  },
+  {
+    name: 'save_ticket_sale',
+    description:
+      'Saves a confirmed Bus Ticket Sale entry into the Ticket Sales Sheet. Only call once operator/coach/fare details are clear or confirmed.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        operator: { type: Type.STRING, description: 'Bus operator name e.g. Ena, Lal Sabuj, Imperial' },
+        coachNumber: { type: Type.STRING, description: 'Coach number e.g. 792, 205 CTG, 580' },
+        travelDate: { type: Type.STRING, description: 'Travel date in YYYY-MM-DD' },
+        fromPlace: { type: Type.STRING },
+        toPlace: { type: Type.STRING },
+        tickets: { type: Type.NUMBER, description: 'Number of tickets sold (default 1)' },
+        totalTaka: { type: Type.NUMBER, description: 'Total ticket fare in Taka' },
+        cashReceived: { type: Type.NUMBER, description: 'Cash received in Taka' },
+        due: { type: Type.NUMBER, description: 'Explicit due amount only, default 0' },
+      },
+      required: ['operator', 'tickets', 'totalTaka'],
+    },
+  },
+  {
+    name: 'save_expense_entry',
+    description:
+      'Saves a confirmed Expense or Person Ledger (given/taken) entry.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        entryType: { type: Type.STRING, enum: ['expense', 'given', 'taken'] },
+        personName: { type: Type.STRING },
+        reason: { type: Type.STRING },
+        amount: { type: Type.NUMBER },
+      },
+      required: ['entryType', 'reason', 'amount'],
+    },
+  },
+  {
+    name: 'save_bikash_entry',
+    description:
+      'Saves a confirmed Bikash owed entry into the separate Bikash section.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        note: { type: Type.STRING },
+        amount: { type: Type.NUMBER },
+      },
+      required: ['amount'],
+    },
+  },
+  {
+    name: 'get_ledger_report',
+    description:
+      'Fetches up-to-date live totals, dues, per-operator summary, cash in hand, expenses, and Bikash summary to answer questions accurately.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        topic: {
+          type: Type.STRING,
+          description: 'What the Boss asked about: summary, due, operator, expenses, bikash, or all',
+        },
+      },
+      required: ['topic'],
+    },
+  },
+  {
+    name: 'close_assistant',
+    description: 'Closes the voice conversation when the Boss asks to exit or says goodbye.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        reason: { type: Type.STRING },
+      },
+    },
+  },
+];
+
 async function startServer() {
   const httpServer = http.createServer(app);
   const liveWss = new WebSocketServer({ noServer: true });
+  const liveAssistantWss = new WebSocketServer({ noServer: true });
+
+  liveAssistantWss.on('connection', (clientWs) => {
+    const live = getLiveGeminiClient();
+    if (!live) {
+      clientWs.send(JSON.stringify({ type: 'error', error: 'Gemini API key is not configured.' }));
+      clientWs.close();
+      return;
+    }
+
+    let closed = false;
+    let activeSession: Awaited<ReturnType<typeof live.live.connect>> | null = null;
+    let starting = false;
+
+    const sendToClient = (payload: Record<string, unknown>) => {
+      if (!closed && clientWs.readyState === clientWs.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    clientWs.on('message', async (raw) => {
+      if (closed) return;
+      try {
+        const msg = JSON.parse(raw.toString()) as {
+          type?: string;
+          audio?: string;
+          context?: LiveLedgerContext;
+          id?: string;
+          name?: string;
+          response?: Record<string, unknown>;
+        };
+
+        if (msg.type === 'start' && !activeSession && !starting) {
+          starting = true;
+          const ctx = msg.context || {};
+          const voiceName = ctx.voiceName || 'bn-in-assistant-1';
+          try {
+            const session = await live.live.connect({
+              model: 'gemini-4-live',
+              config: {
+                responseModalities: [Modality.AUDIO],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName },
+                  },
+                },
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                tools: [{ functionDeclarations: liveAssistantTools }],
+                systemInstruction: buildLiveAssistantSystemInstruction(ctx),
+              },
+              callbacks: {
+                onopen: () => {
+                  sendToClient({ type: 'ready' });
+                },
+                onmessage: (message: LiveServerMessage) => {
+                  if (closed) return;
+                  const content = message.serverContent;
+                  if (content?.interrupted) {
+                    sendToClient({ type: 'interrupted' });
+                  }
+                  if (content?.inputTranscription?.text) {
+                    sendToClient({
+                      type: 'input_transcript',
+                      text: content.inputTranscription.text,
+                    });
+                  }
+                  if (content?.outputTranscription?.text) {
+                    sendToClient({
+                      type: 'output_transcript',
+                      text: content.outputTranscription.text,
+                    });
+                  }
+                  for (const part of content?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      sendToClient({
+                        type: 'audio',
+                        audio: part.inlineData.data,
+                      });
+                    }
+                  }
+                  for (const call of message.toolCall?.functionCalls ?? []) {
+                    sendToClient({
+                      type: 'tool_call',
+                      id: call.id,
+                      name: call.name,
+                      args: call.args ?? {},
+                    });
+                  }
+                  if (content?.turnComplete) {
+                    sendToClient({
+                      type: 'turn_complete',
+                      idle: content.interactionStatus !== InteractionStatus.IN_PROGRESS,
+                    });
+                  }
+                },
+                onerror: (err) => {
+                  sendToClient({
+                    type: 'error',
+                    error: err instanceof Error ? err.message : 'Gemini Live session error',
+                  });
+                },
+                onclose: () => {
+                  sendToClient({ type: 'session_closed' });
+                },
+              },
+            });
+
+            if (closed) {
+              session.close();
+              return;
+            }
+
+            activeSession = session;
+            // Immediately trigger warm Bengali opening greeting: "বস, কীভাবে সাহায্য করতে পারি?"
+            session.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: 'Start the conversation now by greeting me immediately in warm natural Bengali: "বস, কীভাবে সাহায্য করতে পারি?"',
+                    },
+                  ],
+                },
+              ],
+              turnComplete: true,
+            });
+          } catch (err) {
+            sendToClient({
+              type: 'error',
+              error: err instanceof Error ? err.message : 'Failed to start Gemini Live session',
+            });
+          }
+          return;
+        }
+
+        if (msg.type === 'audio' && msg.audio && activeSession) {
+          activeSession.sendRealtimeInput({
+            audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+          return;
+        }
+
+        if (msg.type === 'tool_response' && activeSession && msg.id && msg.name) {
+          activeSession.sendToolResponse({
+            functionResponses: [
+              {
+                id: msg.id,
+                name: msg.name,
+                response: msg.response || { ok: true },
+              },
+            ],
+          });
+          return;
+        }
+
+        if (msg.type === 'context_update' && activeSession && msg.context) {
+          activeSession.sendContextUpdate({
+            systemInstruction: buildLiveAssistantSystemInstruction(msg.context),
+          });
+        }
+      } catch {
+        // ignore malformed client frame
+      }
+    });
+
+    clientWs.on('close', () => {
+      closed = true;
+      if (activeSession) {
+        try {
+          activeSession.close();
+        } catch {
+          // ignore
+        }
+        activeSession = null;
+      }
+    });
+  });
 
   liveWss.on('connection', (clientWs) => {
     const live = getLiveGeminiClient();
@@ -449,7 +821,11 @@ async function startServer() {
 
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
-    if (pathname === '/api/live-transcribe') {
+    if (pathname === '/api/live-assistant') {
+      liveAssistantWss.handleUpgrade(req, socket, head, (ws) => {
+        liveAssistantWss.emit('connection', ws, req);
+      });
+    } else if (pathname === '/api/live-transcribe') {
       liveWss.handleUpgrade(req, socket, head, (ws) => {
         liveWss.emit('connection', ws, req);
       });
