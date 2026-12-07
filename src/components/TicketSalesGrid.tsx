@@ -3,10 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
 import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
 import {
-  DEFAULT_OPERATOR_PLACES,
-  DEFAULT_PLACES,
   type BusOperator,
-  type CommissionOverride,
   type RouteFares,
   type TicketSale,
 } from '../types/ledger';
@@ -17,8 +14,6 @@ interface TicketSalesGridProps {
   sales: TicketSale[];
   businessDate: string;
   operators: BusOperator[];
-  overrides: CommissionOverride[];
-  operatorPlaces: Record<string, string[]>;
   routeFares: RouteFares;
   onAddSale: (
     sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
@@ -29,8 +24,6 @@ interface TicketSalesGridProps {
   ) => Promise<void>;
   onDeleteSale: (saleId: string) => Promise<void>;
   onAddOperator: (name: string) => Promise<void>;
-  onAddCoach: (operatorName: string, coach: string) => Promise<void>;
-  onAddPlace: (place: string, operatorName?: string) => Promise<void>;
 }
 
 interface DraftRow {
@@ -45,7 +38,7 @@ interface DraftRow {
 }
 
 const calculateDue = (totalTaka: number, cashReceived: number): number =>
-  Math.max(0, totalTaka - cashReceived);
+  totalTaka - cashReceived;
 
 const EDITABLE_COLS = [
   'operator',
@@ -65,15 +58,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   sales,
   businessDate,
   operators,
-  overrides,
-  operatorPlaces,
   routeFares,
   onAddSale,
   onUpdateSale,
   onDeleteSale,
   onAddOperator,
-  onAddCoach,
-  onAddPlace,
 }) => {
   const defaultOperator = operators[0]?.name || 'Ena';
 
@@ -101,18 +90,14 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   // Mobile quick-add inline helpers
   const [addingOp, setAddingOp] = useState(false);
   const [newOpText, setNewOpText] = useState('');
-  const [addingCoach, setAddingCoach] = useState(false);
-  const [newCoachText, setNewCoachText] = useState('');
-  const [addingPlace, setAddingPlace] = useState(false);
-  const [newPlaceText, setNewPlaceText] = useState('');
-
   const [editingValues, setEditingValues] = useState<Record<string, RowEditState>>({});
-  const [addingPlaceForRow, setAddingPlaceForRow] = useState<string | null>(null);
   const editingRef = useRef<Record<string, RowEditState>>({});
 
-  const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const cellRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({});
 
-  const setCellRef = (rowKey: string, col: EditableCol) => (el: HTMLInputElement | null) => {
+  const setCellRef = (rowKey: string, col: EditableCol) => (
+    el: HTMLInputElement | HTMLSelectElement | null,
+  ) => {
     cellRefs.current[`${rowKey}:${col}`] = el;
   };
 
@@ -120,7 +105,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const el = cellRefs.current[`${rowKey}:${col}`];
     if (el) {
       el.focus();
-      el.select?.();
+      if (el instanceof HTMLInputElement) el.select();
     }
   };
 
@@ -132,34 +117,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   };
 
   const getCoachesForOperator = (opName: string): string[] => {
-    const found = operators.find(
-      (o) => o.name.trim().toLowerCase() === opName.trim().toLowerCase(),
-    );
     const routeCoachList = Object.entries(routeFares).find(
       ([name]) => name.trim().toLowerCase() === opName.trim().toLowerCase(),
     )?.[1];
-    return Array.from(new Set([
-      ...(found?.coaches ?? []),
-      ...Object.keys(routeCoachList ?? {}),
-    ]));
+    return Object.keys(routeCoachList ?? {});
   };
 
   const operatorNames = operators.map((o) => o.name);
-
-  const getToPlacesForOperator = (opName: string): string[] => {
-    const defaultPlaces =
-      Object.entries(DEFAULT_OPERATOR_PLACES).find(
-        ([name]) => name.toLowerCase() === opName.trim().toLowerCase(),
-      )?.[1] ?? DEFAULT_PLACES;
-    const customPlaces =
-      Object.entries(operatorPlaces).find(
-        ([name]) => name.toLowerCase() === opName.trim().toLowerCase(),
-      )?.[1] ?? [];
-    return [...defaultPlaces, ...customPlaces];
-  };
-
-  const getToPlaces = (opName: string): string[] =>
-    opName.trim() ? getToPlacesForOperator(opName) : DEFAULT_PLACES;
 
   const getFarePerTicket = (
     opName: string,
@@ -187,19 +151,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const coachFares = Object.entries(fares ?? {}).find(
       ([name]) => name.trim().toLowerCase() === coach.trim().toLowerCase(),
     )?.[1];
-    return coachFares?.length
-      ? coachFares.map((item) => item.destination)
-      : getToPlaces(opName);
+    return coachFares?.map((item) => item.destination) ?? [];
   };
 
   const hasRouteFares = (opName: string, coach: string): boolean => {
-    const fares = Object.entries(routeFares).find(
-      ([name]) => name.trim().toLowerCase() === opName.trim().toLowerCase(),
-    )?.[1];
-    const coachFares = Object.entries(fares ?? {}).find(
-      ([name]) => name.trim().toLowerCase() === coach.trim().toLowerCase(),
-    )?.[1];
-    return Boolean(coachFares?.length);
+    return getToPlacesForCoach(opName, coach).length > 0;
   };
 
   const updateDraftInput = (col: 'tickets' | 'toPlace', value: string) => {
@@ -265,9 +221,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const commissionNum = calculateRowCommission(
       ticketsNum,
       d.operator,
-      d.coachNumber,
       operators,
-      overrides,
     );
 
     setSavingNew(true);
@@ -338,14 +292,31 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
   const setRowFieldDraft = (rowId: string, col: EditableCol, val: string) => {
     const nextRow = { ...(editingRef.current[rowId] || {}), [col]: val };
+    const row = sales.find((item) => item.id === rowId);
+    if (row && col === 'operator' && val.trim() !== row.operator) {
+      nextRow.coachNumber = '';
+      nextRow.toPlace = '';
+      nextRow.totalTaka = '';
+      nextRow.farePerTicket = '';
+    } else if (row && col === 'coachNumber' && val.trim() !== row.coachNumber) {
+      nextRow.toPlace = '';
+      nextRow.totalTaka = '';
+      nextRow.farePerTicket = '';
+    }
     if (col === 'tickets' || col === 'toPlace') {
-      const row = sales.find((item) => item.id === rowId);
       if (row) {
         const operator = nextRow.operator ?? row.operator;
         const coach = nextRow.coachNumber ?? row.coachNumber;
         const destination = nextRow.toPlace ?? row.toPlace;
         const tickets = nextRow.tickets ?? String(row.tickets);
-        const fare = getFarePerTicket(operator, coach, destination);
+        const configuredFare = getFarePerTicket(operator, coach, destination);
+        const retainedFare =
+          operator.trim().toLowerCase() === row.operator.trim().toLowerCase() &&
+          coach.trim().toLowerCase() === row.coachNumber.trim().toLowerCase() &&
+          destination.trim().toLowerCase() === row.toPlace.trim().toLowerCase()
+            ? row.farePerTicket ?? undefined
+            : undefined;
+        const fare = configuredFare ?? retainedFare;
         nextRow.farePerTicket = fare === undefined ? '' : String(fare);
         nextRow.totalTaka =
           fare === undefined ? '' : String((Number(tickets) || 0) * fare);
@@ -384,16 +355,37 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     }
 
     const nextOperator = col === 'operator' ? rawVal.trim() : row.operator;
-    const nextCoach = col === 'coachNumber' ? rawVal.trim() : row.coachNumber;
+    const operatorChanged = nextOperator !== row.operator;
+    const nextCoach = col === 'coachNumber'
+      ? rawVal.trim()
+      : operatorChanged
+        ? ''
+        : pending?.coachNumber ?? row.coachNumber;
+    const coachChanged = nextCoach !== row.coachNumber;
+    const routeChanged = operatorChanged || coachChanged;
+    if (routeChanged) {
+      clearRowFieldDraft(row.id, 'coachNumber');
+      clearRowFieldDraft(row.id, 'toPlace');
+      clearRowFieldDraft(row.id, 'totalTaka');
+      clearRowFieldDraft(row.id, 'farePerTicket');
+    }
     const nextTravelDate = col === 'travelDate' ? (rawVal || row.travelDate) : row.travelDate;
-    const nextTo = col === 'toPlace' ? rawVal.trim() : row.toPlace;
+    const nextTo = col === 'toPlace'
+      ? rawVal.trim()
+      : routeChanged
+        ? ''
+        : pending?.toPlace ?? row.toPlace;
     const nextTickets = col === 'tickets' ? Math.max(0, Number(rawVal) || 0) : row.tickets;
     const nextTotal = col === 'totalTaka'
       ? Math.max(0, Number(rawVal) || 0)
       : pending?.totalTaka !== undefined
         ? Math.max(0, Number(pending.totalTaka) || 0)
-        : row.totalTaka;
-    const nextFare = pending?.farePerTicket === undefined
+        : routeChanged
+          ? 0
+          : row.totalTaka;
+    const nextFare = routeChanged
+      ? null
+      : pending?.farePerTicket === undefined
       ? row.farePerTicket
       : pending.farePerTicket === ''
         ? null
@@ -403,11 +395,15 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
     const patch: Partial<TicketSale> = {};
     if (col === 'operator' && nextOperator !== row.operator) patch.operator = nextOperator;
-    if (col === 'coachNumber' && nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
+    if ((col === 'coachNumber' || operatorChanged) && nextCoach !== row.coachNumber) {
+      patch.coachNumber = nextCoach;
+    }
     if (col === 'travelDate' && nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
-    if (col === 'toPlace' && nextTo !== row.toPlace) patch.toPlace = nextTo;
+    if ((col === 'toPlace' || routeChanged) && nextTo !== row.toPlace) patch.toPlace = nextTo;
     if (col === 'tickets' && nextTickets !== row.tickets) patch.tickets = nextTickets;
-    if (col === 'totalTaka' && nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
+    if ((col === 'totalTaka' || routeChanged) && nextTotal !== row.totalTaka) {
+      patch.totalTaka = nextTotal;
+    }
     if (
       (col === 'tickets' || col === 'toPlace') &&
       pending?.totalTaka !== undefined &&
@@ -416,7 +412,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     if (nextFare !== row.farePerTicket) patch.farePerTicket = nextFare;
     if (col === 'cashReceived' && nextCash !== row.cashReceived) patch.cashReceived = nextCash;
     if (
-      (col === 'totalTaka' || col === 'cashReceived' || col === 'tickets' || col === 'toPlace') &&
+      (col === 'totalTaka' || col === 'cashReceived' || col === 'tickets' || col === 'toPlace' || routeChanged) &&
       nextDue !== row.due
     ) {
       patch.due = nextDue;
@@ -427,9 +423,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     patch.commission = calculateRowCommission(
       nextTickets,
       nextOperator,
-      nextCoach,
       operators,
-      overrides,
     );
 
     await onUpdateSale(row.id, patch);
@@ -481,9 +475,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         patch.commission = calculateRowCommission(
           nextTickets,
           nextOperator,
-          nextCoach,
           operators,
-          overrides,
         );
         await onUpdateSale(row.id, patch);
       }
@@ -498,9 +490,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const draftCommission = calculateRowCommission(
     draftTickets,
     draft.operator,
-    draft.coachNumber,
     operators,
-    overrides,
   );
 
   return (
@@ -588,16 +578,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           {/* Coach & Travel Date */}
           <div className="grid grid-cols-1 gap-3">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-blue-950">Coach Number</label>
-                <button
-                  type="button"
-                  onClick={() => setAddingCoach((v) => !v)}
-                  className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded-lg hover:bg-blue-50 cursor-pointer"
-                >
-                  {addingCoach ? 'Cancel' : '+ Add Coach'}
-                </button>
-              </div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">Coach Number</label>
               <select
                 value={draft.coachNumber}
                 onChange={(e) => updateDraftCoach(e.target.value)}
@@ -605,40 +586,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               >
                 <option value="">Select coach (optional)</option>
                 {getCoachesForOperator(draft.operator).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                  <option key={c} value={c}>{c}</option>
                 ))}
-                {draft.coachNumber &&
-                  !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
-                    <option value={draft.coachNumber}>{draft.coachNumber}</option>
-                  )}
               </select>
-              {addingCoach && (
-                <div className="mt-2 flex gap-2">
-                  <input
-                    type="text"
-                    value={newCoachText}
-                    onChange={(e) => setNewCoachText(e.target.value)}
-                    placeholder="e.g. 205 CTG"
-                    className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const clean = newCoachText.trim();
-                      if (!clean) return;
-                      await onAddCoach(draft.operator, clean);
-                      updateDraftCoach(clean);
-                      setNewCoachText('');
-                      setAddingCoach(false);
-                    }}
-                    className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
-                  >
-                    Add
-                  </button>
-                </div>
-              )}
             </div>
 
             <div>
@@ -663,79 +613,29 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               <div className="mb-1">
                 <label className="text-xs font-bold text-blue-950">To</label>
               </div>
-              {hasRouteFares(draft.operator, draft.coachNumber) ? (
-                <input
-                  type="text"
-                  list="draft-route-fares"
+              {hasRouteFares(draft.operator, draft.coachNumber) && (
+                <select
                   value={draft.toPlace}
                   onChange={(e) => updateDraftInput('toPlace', e.target.value)}
-                  placeholder="Choose or type destination"
                   className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
-                />
-              ) : (
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    list="draft-to-places"
-                    value={draft.toPlace}
-                    onChange={(e) => updateDraftInput('toPlace', e.target.value)}
-                    placeholder="Type or choose destination"
-                    className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingPlace(true);
-                      setNewPlaceText('');
-                    }}
-                    className="shrink-0 min-h-[48px] px-3 text-xs font-semibold text-blue-700 border border-blue-300 rounded-xl"
-                  >
-                    Add place
-                  </button>
-                </div>
-              )}
-              {hasRouteFares(draft.operator, draft.coachNumber) && (
-                <datalist id="draft-route-fares">
+                >
+                  <option value="">Select destination</option>
                   {getToPlacesForCoach(draft.operator, draft.coachNumber).map((place) => (
-                    <option key={place} value={place} />
+                    <option key={place} value={place}>{place}</option>
                   ))}
-                </datalist>
+                </select>
               )}
               {!hasRouteFares(draft.operator, draft.coachNumber) && (
-                <datalist id="draft-to-places">
-                  {getToPlaces(draft.operator).map((place) => (
-                    <option key={place} value={place} />
-                  ))}
-                </datalist>
+                <input
+                  type="text"
+                  value={draft.toPlace}
+                  onChange={(e) => updateDraftInput('toPlace', e.target.value)}
+                  placeholder="Type destination"
+                  className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                />
               )}
             </div>
           </div>
-
-          {addingPlace && (
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newPlaceText}
-                onChange={(e) => setNewPlaceText(e.target.value)}
-                placeholder="New To place"
-                className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const clean = newPlaceText.trim();
-                  if (!clean) return;
-                  await onAddPlace(clean, draftRef.current.operator);
-                  updateDraftInput('toPlace', clean);
-                  setNewPlaceText('');
-                  setAddingPlace(false);
-                }}
-                className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
-              >
-                Add
-              </button>
-            </div>
-          )}
 
           {/* 2x2 Large Numeric Keypad Inputs */}
           <div className="grid grid-cols-2 gap-3">
@@ -836,9 +736,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           const liveCommission = calculateRowCommission(
             liveTickets,
             rowOp,
-            rowCoach,
             operators,
-            overrides,
           );
 
           return (
@@ -931,76 +829,31 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">To</label>
                   {hasRouteFares(rowOp, rowCoach) ? (
+                    <select
+                      value={rowTo}
+                      onChange={(e) => {
+                        setRowFieldDraft(row.id, 'toPlace', e.target.value);
+                        void commitExistingCell(row, 'toPlace', e.target.value);
+                      }}
+                      className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                    >
+                      <option value="">Select destination</option>
+                      {getToPlacesForCoach(rowOp, rowCoach).map((place) => (
+                        <option key={place} value={place}>{place}</option>
+                      ))}
+                      {rowTo && !getToPlacesForCoach(rowOp, rowCoach).includes(rowTo) && (
+                        <option value={rowTo}>{rowTo}</option>
+                      )}
+                    </select>
+                  ) : (
                     <input
                       type="text"
-                      list={`row-route-fares-${row.id}`}
                       value={rowTo}
                       onChange={(e) => setRowFieldDraft(row.id, 'toPlace', e.target.value)}
                       onBlur={() => void commitExistingCell(row, 'toPlace')}
-                      placeholder="Choose or type destination"
+                      placeholder="Type destination"
                       className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
                     />
-                  ) : (
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        list={`row-to-${row.id}`}
-                        value={rowTo}
-                        onChange={(e) => setRowFieldDraft(row.id, 'toPlace', e.target.value)}
-                        onBlur={() => void commitExistingCell(row, 'toPlace')}
-                        placeholder="Type or choose destination"
-                        className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddingPlaceForRow(row.id);
-                          setNewPlaceText('');
-                        }}
-                        className="shrink-0 min-h-[46px] px-3 text-xs font-semibold text-blue-700 border border-blue-300 rounded-xl"
-                      >
-                        Add place
-                      </button>
-                    </div>
-                  )}
-                  {hasRouteFares(rowOp, rowCoach) ? (
-                    <datalist id={`row-route-fares-${row.id}`}>
-                      {getToPlacesForCoach(rowOp, rowCoach).map((place) => (
-                        <option key={place} value={place} />
-                      ))}
-                    </datalist>
-                  ) : (
-                    <datalist id={`row-to-${row.id}`}>
-                      {getToPlaces(rowOp).map((place) => (
-                        <option key={place} value={place} />
-                      ))}
-                    </datalist>
-                  )}
-                  {addingPlaceForRow === row.id && (
-                    <div className="mt-2 flex gap-2">
-                      <input
-                        type="text"
-                        value={newPlaceText}
-                        onChange={(e) => setNewPlaceText(e.target.value)}
-                        placeholder="New To place"
-                        className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const clean = newPlaceText.trim();
-                          if (!clean) return;
-                          await onAddPlace(clean, rowOp);
-                          setRowFieldDraft(row.id, 'toPlace', clean);
-                          await commitExistingCell(row, 'toPlace', clean);
-                          setNewPlaceText('');
-                          setAddingPlaceForRow(null);
-                        }}
-                        className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
-                      >
-                        Add
-                      </button>
-                    </div>
                   )}
                 </div>
               </div>
@@ -1110,9 +963,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               const liveCommission = calculateRowCommission(
                 liveTickets,
                 getRowFieldVal(row, 'operator'),
-                getRowFieldVal(row, 'coachNumber'),
                 operators,
-                overrides,
               );
 
               return (
@@ -1146,22 +997,30 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   </td>
 
                   <td className="p-0 border-r border-slate-200 h-10">
-                    <ExcelComboboxCell
+                    <select
+                      ref={setCellRef(row.id, 'coachNumber')}
                       value={getRowFieldVal(row, 'coachNumber')}
-                      options={rowCoaches}
-                      addLabel="Add new coach"
-                      ariaLabel="Coach number"
-                      inputRef={setCellRef(row.id, 'coachNumber')}
-                      onChange={(val) => {
-                        setRowFieldDraft(row.id, 'coachNumber', val);
-                        void commitExistingCell(row, 'coachNumber', val);
+                      aria-label="Coach number"
+                      onChange={(e) => {
+                        setRowFieldDraft(row.id, 'coachNumber', e.target.value);
+                        void commitExistingCell(row, 'coachNumber', e.target.value);
                       }}
-                      onAddNewOption={(coach) =>
-                        onAddCoach(getRowFieldVal(row, 'operator'), coach)
-                      }
-                      onNavigateNext={() => focusNextCol(row.id, 'coachNumber')}
-                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
-                    />
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                    >
+                      <option value="">None</option>
+                      {rowCoaches.map((coach) => <option key={coach} value={coach}>{coach}</option>)}
+                      {getRowFieldVal(row, 'coachNumber') && !rowCoaches.includes(getRowFieldVal(row, 'coachNumber')) && (
+                        <option value={getRowFieldVal(row, 'coachNumber')}>
+                          {getRowFieldVal(row, 'coachNumber')}
+                        </option>
+                      )}
+                    </select>
                   </td>
 
                   <td className="p-0 border-r border-blue-200 h-10">
@@ -1179,28 +1038,53 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   </td>
 
                   <td className="p-0 border-r border-slate-200 h-10">
-                    <ExcelComboboxCell
-                      value={getRowFieldVal(row, 'toPlace')}
-                      options={getToPlacesForCoach(
-                        getRowFieldVal(row, 'operator'),
-                        getRowFieldVal(row, 'coachNumber'),
-                      )}
-                      addLabel="Add new place"
-                      ariaLabel="To place"
-                      inputRef={setCellRef(row.id, 'toPlace')}
-                      onChange={(val) => {
-                        setRowFieldDraft(row.id, 'toPlace', val);
-                        void commitExistingCell(row, 'toPlace', val);
-                      }}
-                      onAddNewOption={hasRouteFares(
-                        getRowFieldVal(row, 'operator'),
-                        getRowFieldVal(row, 'coachNumber'),
-                      )
-                        ? undefined
-                        : (place) => onAddPlace(place, getRowFieldVal(row, 'operator'))}
-                      onNavigateNext={() => focusNextCol(row.id, 'toPlace')}
-                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
-                    />
+                    {hasRouteFares(getRowFieldVal(row, 'operator'), getRowFieldVal(row, 'coachNumber')) ? (
+                      <select
+                        ref={setCellRef(row.id, 'toPlace')}
+                        value={getRowFieldVal(row, 'toPlace')}
+                        aria-label="To place"
+                        onChange={(e) => {
+                          setRowFieldDraft(row.id, 'toPlace', e.target.value);
+                          void commitExistingCell(row, 'toPlace', e.target.value);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void commitExistingRowAndMoveToNew(row);
+                          }
+                        }}
+                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      >
+                        <option value="">Select destination</option>
+                        {getToPlacesForCoach(getRowFieldVal(row, 'operator'), getRowFieldVal(row, 'coachNumber')).map((place) => (
+                          <option key={place} value={place}>{place}</option>
+                        ))}
+                        {getRowFieldVal(row, 'toPlace') && !getToPlacesForCoach(
+                          getRowFieldVal(row, 'operator'),
+                          getRowFieldVal(row, 'coachNumber'),
+                        ).includes(getRowFieldVal(row, 'toPlace')) && (
+                          <option value={getRowFieldVal(row, 'toPlace')}>
+                            {getRowFieldVal(row, 'toPlace')}
+                          </option>
+                        )}
+                      </select>
+                    ) : (
+                      <input
+                        ref={setCellRef(row.id, 'toPlace')}
+                        type="text"
+                        value={getRowFieldVal(row, 'toPlace')}
+                        aria-label="To place"
+                        onChange={(e) => setRowFieldDraft(row.id, 'toPlace', e.target.value)}
+                        onBlur={() => void commitExistingCell(row, 'toPlace')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void commitExistingRowAndMoveToNew(row);
+                          }
+                        }}
+                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      />
+                    )}
                   </td>
 
                   <td className="p-0 border-r border-blue-200 h-10">
@@ -1338,18 +1222,24 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               </td>
 
               <td className="p-0 border-r border-slate-300 h-11">
-                <ExcelComboboxCell
+                <select
+                  ref={setCellRef('new', 'coachNumber')}
                   value={draft.coachNumber}
-                  options={getCoachesForOperator(draft.operator)}
-                  placeholder="Coach"
-                  addLabel="Add new coach"
-                  ariaLabel="New row coach number"
-                  inputRef={setCellRef('new', 'coachNumber')}
-                  onChange={updateDraftCoach}
-                  onAddNewOption={(coach) => onAddCoach(draftRef.current.operator, coach)}
-                  onNavigateNext={() => focusNextCol('new', 'coachNumber')}
-                  onEnterRow={() => void commitDraftRow()}
-                />
+                  aria-label="New row coach number"
+                  onChange={(e) => updateDraftCoach(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                >
+                  <option value="">Coach</option>
+                  {getCoachesForOperator(draft.operator).map((coach) => (
+                    <option key={coach} value={coach}>{coach}</option>
+                  ))}
+                </select>
               </td>
 
               <td className="p-0 border-r border-blue-300 h-11">
@@ -1363,20 +1253,42 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               </td>
 
               <td className="p-0 border-r border-slate-300 h-11">
-                <ExcelComboboxCell
-                  value={draft.toPlace}
-                  options={getToPlacesForCoach(draft.operator, draft.coachNumber)}
-                  placeholder="To"
-                  addLabel="Add new place"
-                  ariaLabel="New row to place"
-                  inputRef={setCellRef('new', 'toPlace')}
-                  onChange={(val) => updateDraftInput('toPlace', val)}
-                  onAddNewOption={hasRouteFares(draft.operator, draft.coachNumber)
-                    ? undefined
-                    : (place) => onAddPlace(place, draftRef.current.operator)}
-                  onNavigateNext={() => focusNextCol('new', 'toPlace')}
-                  onEnterRow={() => void commitDraftRow()}
-                />
+                {hasRouteFares(draft.operator, draft.coachNumber) ? (
+                  <select
+                    ref={setCellRef('new', 'toPlace')}
+                    value={draft.toPlace}
+                    aria-label="New row to place"
+                    onChange={(e) => updateDraftInput('toPlace', e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void commitDraftRow();
+                      }
+                    }}
+                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  >
+                    <option value="">To</option>
+                    {getToPlacesForCoach(draft.operator, draft.coachNumber).map((place) => (
+                      <option key={place} value={place}>{place}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    ref={setCellRef('new', 'toPlace')}
+                    type="text"
+                    value={draft.toPlace}
+                    placeholder="To"
+                    aria-label="New row to place"
+                    onChange={(e) => updateDraftInput('toPlace', e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void commitDraftRow();
+                      }
+                    }}
+                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  />
+                )}
               </td>
 
               <td className="p-0 border-r border-blue-300 h-11">

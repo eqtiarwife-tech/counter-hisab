@@ -34,7 +34,7 @@ service cloud.firestore {
     // Validation Blueprints
     function isValidSettings(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'updatedAt'])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
         && data.workspaceId == workspaceId
@@ -47,6 +47,7 @@ service cloud.firestore {
         && (data.places.size() == 0 || (data.places[0] is string && data.places[0].size() <= 80))
         && (!('operatorPlaces' in data) || data.operatorPlaces is map)
         && (!('routeFares' in data) || data.routeFares is map)
+        && (!('coachCleanupVersion' in data) || data.coachCleanupVersion == 1)
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -63,29 +64,9 @@ service cloud.firestore {
         && data.name is string
         && data.name.size() >= 1 && data.name.size() <= 80
         && data.coaches is list
-        && data.coaches.size() <= 300
-        && (data.coaches.size() == 0 || (data.coaches[0] is string && data.coaches[0].size() <= 40))
+        && data.coaches.size() == 0
         && data.defaultCommission is number
         && data.defaultCommission >= 0 && data.defaultCommission <= 100000
-        && data.updatedAt is timestamp
-        && data.updatedAt == request.time;
-    }
-
-    function isValidCommissionOverride(data, workspaceId) {
-      return data.keys().hasAll(['workspaceId', 'updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt'])
-        && data.workspaceId is string
-        && data.workspaceId.size() <= 64
-        && data.workspaceId == workspaceId
-        && data.updatedBy is string
-        && data.updatedBy.size() <= 128
-        && data.updatedBy == request.auth.uid
-        && data.operatorName is string
-        && data.operatorName.size() >= 1 && data.operatorName.size() <= 80
-        && data.coachNumber is string
-        && data.coachNumber.size() >= 1 && data.coachNumber.size() <= 40
-        && data.rate is number
-        && data.rate >= 0 && data.rate <= 100000
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -226,7 +207,7 @@ service cloud.firestore {
       allow update: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
         && isSignedIn() && isValidSettings(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -247,12 +228,7 @@ service cloud.firestore {
     match /workspaces/{workspaceId}/commissionOverrides/{overrideId} {
       allow get: if isValidWorkspace(workspaceId) && isValidId(overrideId) && isSignedIn();
       allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
-      allow create: if isValidWorkspace(workspaceId) && isValidId(overrideId)
-        && isSignedIn() && isValidCommissionOverride(incoming(), workspaceId);
-      allow update: if isValidWorkspace(workspaceId) && isValidId(overrideId)
-        && isSignedIn() && isValidCommissionOverride(incoming(), workspaceId)
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt']);
+      allow create, update: if false;
       allow delete: if isValidWorkspace(workspaceId) && isValidId(overrideId) && isSignedIn();
     }
 

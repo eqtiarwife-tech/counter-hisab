@@ -39,14 +39,12 @@ import {
   addSaleRow,
   clearBusinessDayData,
   deleteBikashRow,
-  deleteCommissionOverride,
   deleteExpenseRow,
   deleteSaleRow,
   ensureWorkspaceDefaults,
-  saveCommissionOverride,
   saveDailyOpeningCash,
-  saveUserSettings,
-  subscribeCommissionOverrides,
+  saveRouteFares,
+  saveShowMonthlySummary,
   subscribeDailyBikash,
   subscribeDailyExpenses,
   subscribeDailyMeta,
@@ -58,12 +56,9 @@ import {
   updateSaleRow,
 } from './lib/firestoreService';
 import {
-  DEFAULT_PLACES,
-  DEFAULT_OPERATOR_PLACES,
   type RouteFares,
   type BikashEntry,
   type BusOperator,
-  type CommissionOverride,
   type DailyMeta,
   type ExpenseEntry,
   type TicketSale,
@@ -76,6 +71,7 @@ export default function App() {
   const { isInstallable, install } = usePWAInstall();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [workspaceSetupError, setWorkspaceSetupError] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('sales');
 
   const selectMobileTab = (tab: MobileTab) => {
@@ -122,12 +118,11 @@ export default function App() {
   const [settings, setSettings] = useState<UserSettings>({
     workspaceId: 'main',
     showMonthlySummary: false,
-    places: DEFAULT_PLACES,
+    places: [],
     operatorPlaces: {},
     routeFares: {},
   });
   const [operators, setOperators] = useState<BusOperator[]>([]);
-  const [overrides, setOverrides] = useState<CommissionOverride[]>([]);
   const [dailyMeta, setDailyMeta] = useState<DailyMeta>({
     workspaceId: 'main',
     businessDate: selectedDate,
@@ -160,11 +155,13 @@ export default function App() {
         return;
       }
       setUser(nextUser);
+      setWorkspaceSetupError(false);
       if (nextUser) {
         try {
           await ensureWorkspaceDefaults(nextUser.uid);
         } catch (err) {
           console.error('Failed ensuring defaults:', err);
+          setWorkspaceSetupError(true);
         }
       }
       setAuthReady(true);
@@ -172,16 +169,14 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Shared real-time workspace collections (settings, operators, overrides)
+  // Shared real-time workspace collections (settings and operators)
   useEffect(() => {
     if (!authReady || !user) return;
     const u1 = subscribeUserSettings(setSettings);
     const u2 = subscribeOperators(setOperators);
-    const u3 = subscribeCommissionOverrides(setOverrides);
     return () => {
       u1();
       u2();
-      u3();
     };
   }, [authReady, user]);
 
@@ -261,94 +256,13 @@ export default function App() {
     if (exists) return;
     await addOrUpdateOperator(user.uid, null, {
       name: name.trim(),
-      coaches: [],
       defaultCommission,
-    });
-  };
-
-  const handleAddCoach = async (operatorName: string, coach: string) => {
-    if (!user) return;
-    const cleanCoach = coach.trim();
-    if (!cleanCoach) return;
-    const op = operators.find(
-      (o) => o.name.trim().toLowerCase() === operatorName.trim().toLowerCase(),
-    );
-    if (op) {
-      if (op.coaches.some((c) => c.toLowerCase() === cleanCoach.toLowerCase())) return;
-      await addOrUpdateOperator(user.uid, op.id, {
-        name: op.name,
-        coaches: [...op.coaches, cleanCoach],
-        defaultCommission: op.defaultCommission,
-      });
-    } else {
-      await addOrUpdateOperator(user.uid, null, {
-        name: operatorName.trim() || 'Operator',
-        coaches: [cleanCoach],
-        defaultCommission: 50,
-      });
-    }
-  };
-
-  const handleAddPlace = async (place: string, operatorName?: string) => {
-    if (!user) return;
-    const clean = place.trim();
-    if (!clean) return;
-    if (operatorName) {
-      const operatorPlaces =
-        settings.operatorPlaces[operatorName] ??
-        Object.entries(settings.operatorPlaces).find(
-          ([name]) => name.toLowerCase() === operatorName.toLowerCase(),
-        )?.[1] ??
-        [];
-      const defaultPlaces =
-        Object.entries(DEFAULT_OPERATOR_PLACES).find(
-          ([name]) => name.toLowerCase() === operatorName.toLowerCase(),
-        )?.[1] ?? DEFAULT_PLACES;
-      if (
-        [...defaultPlaces, ...operatorPlaces].some(
-          (existing) => existing.toLowerCase() === clean.toLowerCase(),
-        )
-      ) {
-        return;
-      }
-      await saveUserSettings(user.uid, {
-        showMonthlySummary: settings.showMonthlySummary,
-        places: settings.places,
-        operatorPlaces: {
-          ...settings.operatorPlaces,
-          [operatorName]: [...operatorPlaces, clean],
-        },
-        routeFares: settings.routeFares,
-      });
-      return;
-    }
-    if (settings.places.some((p) => p.toLowerCase() === clean.toLowerCase())) return;
-    await saveUserSettings(user.uid, {
-      showMonthlySummary: settings.showMonthlySummary,
-      places: [...settings.places, clean],
-      operatorPlaces: settings.operatorPlaces,
-      routeFares: settings.routeFares,
-    });
-  };
-
-  const handleRemovePlace = async (place: string) => {
-    if (!user) return;
-    await saveUserSettings(user.uid, {
-      showMonthlySummary: settings.showMonthlySummary,
-      places: settings.places.filter((p) => p !== place),
-      operatorPlaces: settings.operatorPlaces,
-      routeFares: settings.routeFares,
     });
   };
 
   const handleSaveRouteFares = async (routeFares: RouteFares) => {
     if (!user) return;
-    await saveUserSettings(user.uid, {
-      showMonthlySummary: settings.showMonthlySummary,
-      places: settings.places,
-      operatorPlaces: settings.operatorPlaces,
-      routeFares,
-    });
+    await saveRouteFares(user.uid, routeFares);
   };
 
   const handleSaveOpeningCash = async () => {
@@ -374,7 +288,6 @@ export default function App() {
     if (!user) return;
     await addOrUpdateOperator(user.uid, op.id, {
       name: op.name,
-      coaches: op.coaches,
       defaultCommission: rate,
     });
     for (const row of sales) {
@@ -385,9 +298,7 @@ export default function App() {
         const nextComm = calculateRowCommission(
           row.tickets,
           row.operator,
-          row.coachNumber,
           nextOps,
-          overrides,
         );
         if (nextComm !== row.commission) {
           await updateSaleRow(user.uid, row.id, { commission: nextComm });
@@ -470,6 +381,20 @@ export default function App() {
             </button>
           </form>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (workspaceSetupError) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="max-w-lg p-5 bg-white border border-red-200 rounded-xl text-sm text-slate-700">
+          <h1 className="font-bold text-red-800">Workspace setup failed</h1>
+          <p className="mt-2">
+            Could not clean up saved coach and fare settings. Deploy the current
+            Firestore rules, then reload the app.
+          </p>
         </div>
       </div>
     );
@@ -791,8 +716,6 @@ export default function App() {
                   sales={sales}
                   businessDate={selectedDate}
                   operators={operators}
-                  overrides={overrides}
-                  operatorPlaces={settings.operatorPlaces}
                   routeFares={settings.routeFares}
                   onAddSale={async (sale) => {
                     await addSaleRow(user.uid, sale);
@@ -804,8 +727,6 @@ export default function App() {
                     await deleteSaleRow(id);
                   }}
                   onAddOperator={(name) => handleAddOperator(name)}
-                  onAddCoach={handleAddCoach}
-                  onAddPlace={handleAddPlace}
                 />
               )}
 
@@ -865,8 +786,6 @@ export default function App() {
                 sales={sales}
                 businessDate={selectedDate}
                 operators={operators}
-                overrides={overrides}
-                operatorPlaces={settings.operatorPlaces}
                 routeFares={settings.routeFares}
                 onAddSale={async (sale) => {
                   await addSaleRow(user.uid, sale);
@@ -878,8 +797,6 @@ export default function App() {
                   await deleteSaleRow(id);
                 }}
                 onAddOperator={(name) => handleAddOperator(name)}
-                onAddCoach={handleAddCoach}
-                onAddPlace={handleAddPlace}
               />
 
               <ExpensesGrid
@@ -995,30 +912,11 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         operators={operators}
-        overrides={overrides}
         onToggleMonthlySummary={async (enabled) => {
-          await saveUserSettings(user.uid, {
-            showMonthlySummary: enabled,
-            places: settings.places,
-            operatorPlaces: settings.operatorPlaces,
-            routeFares: settings.routeFares,
-          });
+          await saveShowMonthlySummary(user.uid, enabled);
         }}
         onUpdateOperatorCommission={handleUpdateOperatorCommission}
         onAddOperator={handleAddOperator}
-        onAddCoach={handleAddCoach}
-        onSaveOverride={async (overrideId, operatorName, coachNumber, rate) => {
-          await saveCommissionOverride(user.uid, overrideId, {
-            operatorName,
-            coachNumber,
-            rate,
-          });
-        }}
-        onDeleteOverride={async (overrideId) => {
-          await deleteCommissionOverride(overrideId);
-        }}
-        onAddPlace={handleAddPlace}
-        onRemovePlace={handleRemovePlace}
         onSaveRouteFares={handleSaveRouteFares}
       />
 

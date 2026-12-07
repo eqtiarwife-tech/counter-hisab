@@ -9,6 +9,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -17,11 +18,8 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_OPERATORS,
-  DEFAULT_OVERRIDES,
-  DEFAULT_PLACES,
   type BikashEntry,
   type BusOperator,
-  type CommissionOverride,
   type DailyMeta,
   type ExpenseEntry,
   type TicketSale,
@@ -81,6 +79,7 @@ function parseRouteFares(value: unknown): RouteFares {
 export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
   const settingsPath = `workspaces/${WORKSPACE_ID}/settings/main`;
   const settingsRef = doc(db, settingsPath);
+  let settingsData: Record<string, unknown> | null = null;
   try {
     const snap = await getDoc(settingsRef);
     if (!snap.exists()) {
@@ -88,11 +87,14 @@ export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
         workspaceId: WORKSPACE_ID,
         updatedBy: uid,
         showMonthlySummary: false,
-        places: DEFAULT_PLACES,
+        places: [],
         operatorPlaces: {},
         routeFares: {},
         updatedAt: serverTimestamp(),
       });
+      settingsData = {};
+    } else {
+      settingsData = snap.data();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, settingsPath);
@@ -115,20 +117,54 @@ export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
           updatedAt: serverTimestamp(),
         });
       }
-      for (const ovr of DEFAULT_OVERRIDES) {
-        batch.set(doc(db, `workspaces/${WORKSPACE_ID}/commissionOverrides`, ovr.id), {
-          workspaceId: WORKSPACE_ID,
-          updatedBy: uid,
-          operatorName: ovr.operatorName,
-          coachNumber: ovr.coachNumber,
-          rate: ovr.rate,
-          updatedAt: serverTimestamp(),
-        });
-      }
       await batch.commit();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, opsPath);
+  }
+
+  if (settingsData && !(Number(settingsData.coachCleanupVersion) >= 1)) {
+    const operatorsSnap = await getDocs(
+      query(collection(db, opsPath), where('workspaceId', '==', WORKSPACE_ID)),
+    );
+    for (let offset = 0; offset < operatorsSnap.docs.length; offset += 450) {
+      const batch = writeBatch(db);
+      operatorsSnap.docs.slice(offset, offset + 450).forEach((operatorDoc) => {
+        batch.update(operatorDoc.ref, {
+          updatedBy: uid,
+          coaches: [],
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+
+    const overridesSnap = await getDocs(
+      query(
+        collection(db, `workspaces/${WORKSPACE_ID}/commissionOverrides`),
+        where('workspaceId', '==', WORKSPACE_ID),
+      ),
+    );
+    for (let offset = 0; offset < overridesSnap.docs.length; offset += 450) {
+      const batch = writeBatch(db);
+      overridesSnap.docs.slice(offset, offset + 450).forEach((overrideDoc) => {
+        batch.delete(overrideDoc.ref);
+      });
+      await batch.commit();
+    }
+
+    await runTransaction(db, async (transaction) => {
+      const currentSettings = await transaction.get(settingsRef);
+      if (!currentSettings.exists() || Number(currentSettings.data().coachCleanupVersion) >= 1) return;
+      transaction.update(settingsRef, {
+        updatedBy: uid,
+        places: [],
+        operatorPlaces: {},
+        routeFares: {},
+        coachCleanupVersion: 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
   }
 }
 
@@ -146,7 +182,7 @@ export function subscribeUserSettings(
           showMonthlySummary: Boolean(d.showMonthlySummary),
           places: Array.isArray(d.places)
             ? d.places.filter((p): p is string => typeof p === 'string')
-            : DEFAULT_PLACES,
+            : [],
           operatorPlaces:
             d.operatorPlaces && typeof d.operatorPlaces === 'object'
               ? Object.fromEntries(
@@ -163,7 +199,7 @@ export function subscribeUserSettings(
         onData({
           workspaceId: WORKSPACE_ID,
           showMonthlySummary: false,
-          places: DEFAULT_PLACES,
+          places: [],
           operatorPlaces: {},
           routeFares: {},
         });
@@ -203,30 +239,6 @@ export function subscribeOperators(
         const ob = order.get(b.name.toLowerCase()) ?? 99;
         if (oa !== ob) return oa - ob;
         return a.name.localeCompare(b.name);
-      });
-      onData(list);
-    },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
-  );
-}
-
-export function subscribeCommissionOverrides(
-  onData: (overrides: CommissionOverride[]) => void,
-): () => void {
-  const path = `workspaces/${WORKSPACE_ID}/commissionOverrides`;
-  const q = query(collection(db, path), where('workspaceId', '==', WORKSPACE_ID), limit(200));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list: CommissionOverride[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          workspaceId: WORKSPACE_ID,
-          operatorName: String(data.operatorName || ''),
-          coachNumber: String(data.coachNumber || ''),
-          rate: Number(data.rate) || 0,
-        };
       });
       onData(list);
     },
@@ -672,31 +684,23 @@ export async function saveDailyOpeningCash(
   }
 }
 
-export async function saveUserSettings(
-  uid: string,
-  settings: {
-    showMonthlySummary: boolean;
-    places: string[];
-    operatorPlaces: Record<string, string[]>;
-    routeFares: RouteFares;
-  },
-): Promise<void> {
+export async function saveShowMonthlySummary(uid: string, enabled: boolean): Promise<void> {
   const path = `workspaces/${WORKSPACE_ID}/settings/main`;
-  const cleanPlaces = settings.places
-    .map((p) => clampStr(p, 80))
-    .filter(Boolean)
-    .slice(0, 200);
-  const cleanOperatorPlaces = Object.fromEntries(
-    Object.entries(settings.operatorPlaces).map(([operator, operatorPlaces]) => [
-      clampStr(operator, 80),
-      operatorPlaces
-        .map((place) => clampStr(place, 80))
-        .filter(Boolean)
-        .slice(0, 200),
-    ]),
-  );
+  try {
+    await updateDoc(doc(db, path), {
+      updatedBy: uid,
+      showMonthlySummary: enabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveRouteFares(uid: string, routeFares: RouteFares): Promise<void> {
+  const path = `workspaces/${WORKSPACE_ID}/settings/main`;
   const cleanRouteFares: RouteFares = {};
-  for (const [operator, coaches] of Object.entries(settings.routeFares)) {
+  for (const [operator, coaches] of Object.entries(routeFares)) {
     const cleanOperator = clampStr(operator, 80);
     if (!cleanOperator) continue;
     cleanRouteFares[cleanOperator] = {};
@@ -705,7 +709,7 @@ export async function saveUserSettings(
       if (!cleanCoach) continue;
       const seenDestinations = new Set<string>();
       cleanRouteFares[cleanOperator][cleanCoach] = fares
-        .map((item: RouteFare) => ({
+        .map((item) => ({
           destination: clampStr(item.destination, 80),
           fare: clampNum(item.fare, 0, 100_000_000),
         }))
@@ -719,72 +723,35 @@ export async function saveUserSettings(
     }
   }
   try {
-    await setDoc(doc(db, path), {
-      workspaceId: WORKSPACE_ID,
+    await updateDoc(doc(db, path), {
       updatedBy: uid,
-      showMonthlySummary: settings.showMonthlySummary,
-      places: cleanPlaces,
-      operatorPlaces: cleanOperatorPlaces,
       routeFares: cleanRouteFares,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function addOrUpdateOperator(
   uid: string,
   operatorId: string | null,
-  data: { name: string; coaches: string[]; defaultCommission: number },
+  data: { name: string; defaultCommission: number },
 ): Promise<void> {
   const id = operatorId || makeSafeId('op', data.name);
   const path = `workspaces/${WORKSPACE_ID}/operators/${id}`;
-  const cleanCoaches = Array.from(
-    new Set(data.coaches.map((c) => clampStr(c, 40)).filter(Boolean)),
-  ).slice(0, 300);
 
   try {
     await setDoc(doc(db, path), {
       workspaceId: WORKSPACE_ID,
       updatedBy: uid,
       name: clampStr(data.name, 80) || 'Operator',
-      coaches: cleanCoaches,
+      coaches: [],
       defaultCommission: clampNum(data.defaultCommission, 0, 100000),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function saveCommissionOverride(
-  uid: string,
-  overrideId: string | null,
-  data: { operatorName: string; coachNumber: string; rate: number },
-): Promise<void> {
-  const id = overrideId || makeSafeId('ovr', `${data.operatorName}-${data.coachNumber}`);
-  const path = `workspaces/${WORKSPACE_ID}/commissionOverrides/${id}`;
-  try {
-    await setDoc(doc(db, path), {
-      workspaceId: WORKSPACE_ID,
-      updatedBy: uid,
-      operatorName: clampStr(data.operatorName, 80),
-      coachNumber: clampStr(data.coachNumber, 40),
-      rate: clampNum(data.rate, 0, 100000),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function deleteCommissionOverride(overrideId: string): Promise<void> {
-  const path = `workspaces/${WORKSPACE_ID}/commissionOverrides/${overrideId}`;
-  try {
-    await deleteDoc(doc(db, path));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
