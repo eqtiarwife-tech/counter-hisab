@@ -18,6 +18,7 @@ import {
   DEFAULT_OPERATORS,
   DEFAULT_OVERRIDES,
   DEFAULT_PLACES,
+  type BikashEntry,
   type BusOperator,
   type CommissionOverride,
   type DailyMeta,
@@ -305,6 +306,43 @@ export function subscribeDailyExpenses(
   );
 }
 
+export function subscribeDailyBikash(
+  businessDate: string,
+  onData: (entries: BikashEntry[]) => void,
+): () => void {
+  const path = `workspaces/${WORKSPACE_ID}/bikash`;
+  const q = query(
+    collection(db, path),
+    where('workspaceId', '==', WORKSPACE_ID),
+    where('businessDate', '==', businessDate),
+    limit(500),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: BikashEntry[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          workspaceId: WORKSPACE_ID,
+          businessDate: String(data.businessDate || businessDate),
+          entryTime: String(data.entryTime || ''),
+          note: String(data.note || ''),
+          amount: Number(data.amount) || 0,
+          createdAt: data.createdAt,
+        };
+      });
+      list.sort((a, b) => {
+        const ta = (a.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+        const tb = (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+      onData(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
 export function subscribeMonthlyData(
   startDate: string,
   endDate: string,
@@ -507,6 +545,57 @@ export async function deleteExpenseRow(expenseId: string): Promise<void> {
   }
 }
 
+export async function addBikashRow(
+  uid: string,
+  entry: Omit<BikashEntry, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
+): Promise<void> {
+  const path = `workspaces/${WORKSPACE_ID}/bikash`;
+  try {
+    await addDoc(collection(db, path), {
+      workspaceId: WORKSPACE_ID,
+      updatedBy: uid,
+      businessDate: entry.businessDate,
+      entryTime: clampStr(entry.entryTime, 40) || 'Auto',
+      note: clampStr(entry.note, 250),
+      amount: clampNum(entry.amount, 0, 100_000_000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBikashRow(
+  uid: string,
+  entryId: string,
+  patch: Partial<Omit<BikashEntry, 'id' | 'workspaceId' | 'updatedBy' | 'businessDate' | 'createdAt' | 'updatedAt'>>,
+): Promise<void> {
+  const path = `workspaces/${WORKSPACE_ID}/bikash/${entryId}`;
+  const clean: Record<string, unknown> = {
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.entryTime !== undefined) clean.entryTime = clampStr(patch.entryTime, 40) || 'Auto';
+  if (patch.note !== undefined) clean.note = clampStr(patch.note, 250);
+  if (patch.amount !== undefined) clean.amount = clampNum(patch.amount, 0, 100_000_000);
+
+  try {
+    await updateDoc(doc(db, path), clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBikashRow(entryId: string): Promise<void> {
+  const path = `workspaces/${WORKSPACE_ID}/bikash/${entryId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveDailyOpeningCash(
   uid: string,
   businessDate: string,
@@ -608,8 +697,9 @@ export async function deleteCommissionOverride(overrideId: string): Promise<void
 export async function clearBusinessDayData(uid: string, businessDate: string): Promise<void> {
   const salesPath = `workspaces/${WORKSPACE_ID}/sales`;
   const expPath = `workspaces/${WORKSPACE_ID}/expenses`;
+  const bikashPath = `workspaces/${WORKSPACE_ID}/bikash`;
   try {
-    const [salesSnap, expSnap] = await Promise.all([
+    const [salesSnap, expSnap, bikashSnap] = await Promise.all([
       getDocs(
         query(
           collection(db, salesPath),
@@ -626,11 +716,20 @@ export async function clearBusinessDayData(uid: string, businessDate: string): P
           limit(500),
         ),
       ),
+      getDocs(
+        query(
+          collection(db, bikashPath),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('businessDate', '==', businessDate),
+          limit(500),
+        ),
+      ),
     ]);
 
     const batch = writeBatch(db);
     salesSnap.docs.forEach((d) => batch.delete(d.ref));
     expSnap.docs.forEach((d) => batch.delete(d.ref));
+    bikashSnap.docs.forEach((d) => batch.delete(d.ref));
     batch.set(doc(db, `workspaces/${WORKSPACE_ID}/dailyMeta/${businessDate}`), {
       workspaceId: WORKSPACE_ID,
       updatedBy: uid,

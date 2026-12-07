@@ -181,6 +181,33 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidBikashEntry(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryTime', 'note', 'amount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryTime', 'note', 'amount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && isValidDateStr(data.businessDate)
+        && data.entryTime is string
+        && data.entryTime.size() >= 1 && data.entryTime.size() <= 40
+        && data.note is string
+        && data.note.size() <= 250
+        && data.amount is number
+        && data.amount >= 0 && data.amount <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
     // Connection test document for startup verification (read-only)
     match /test/connection {
       allow get: if isSignedIn();
@@ -278,6 +305,25 @@ service cloud.firestore {
           'updatedBy', 'businessDate', 'entryType', 'amount', 'personName', 'reason', 'updatedAt'
         ]);
       allow delete: if isValidWorkspace(workspaceId) && isValidId(expenseId) && isSignedIn();
+    }
+
+    // Bikash Owed Ledger (Standalone, separate from Live Summary)
+    match /workspaces/{workspaceId}/bikash/{entryId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(entryId) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidId(entryId)
+        && isSignedIn()
+        && isValidBikashEntry(incoming(), workspaceId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidWorkspace(workspaceId) && isValidId(entryId)
+        && isSignedIn()
+        && isValidBikashEntry(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedBy', 'businessDate', 'entryTime', 'note', 'amount', 'updatedAt'
+        ]);
+      allow delete: if isValidWorkspace(workspaceId) && isValidId(entryId) && isSignedIn();
     }
   }
 }

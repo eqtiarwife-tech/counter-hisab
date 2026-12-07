@@ -294,6 +294,61 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BikashEntry": {
+      "title": "BikashEntry",
+      "description": "Standalone daily record of money owed to Bikash (never included in Live Summary totals).",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "entryTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "amount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "updatedBy",
+        "businessDate",
+        "entryTime",
+        "note",
+        "amount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -320,6 +375,10 @@
     "/workspaces/{workspaceId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ExpenseEntry" },
       "description": "Daily expense and person-ledger rows."
+    },
+    "/workspaces/{workspaceId}/bikash/{entryId}": {
+      "schema": { "$ref": "#/entities/BikashEntry" },
+      "description": "Standalone Bikash owed amount rows."
     }
   }
 }

@@ -70,6 +70,18 @@ export interface ExpenseEntry {
   updatedAt?: unknown;
 }
 
+export interface BikashEntry {
+  id: string;
+  workspaceId: string;
+  updatedBy?: string;
+  businessDate: string;
+  entryTime: string;
+  note: string;
+  amount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ParsedVoiceSale {
   transcript: string;
   operator: string;

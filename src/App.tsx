@@ -12,6 +12,7 @@ import {
   Settings,
   Trash2,
 } from 'lucide-react';
+import { BikashGrid } from './components/BikashGrid';
 import { ExpensesGrid } from './components/ExpensesGrid';
 import { LiveSummary } from './components/LiveSummary';
 import { MonthlySummary } from './components/MonthlySummary';
@@ -29,10 +30,12 @@ import {
 import { calculateRowCommission } from './lib/commission';
 import { auth } from './lib/firebase';
 import {
+  addBikashRow,
   addExpenseRow,
   addOrUpdateOperator,
   addSaleRow,
   clearBusinessDayData,
+  deleteBikashRow,
   deleteCommissionOverride,
   deleteExpenseRow,
   deleteSaleRow,
@@ -41,16 +44,19 @@ import {
   saveDailyOpeningCash,
   saveUserSettings,
   subscribeCommissionOverrides,
+  subscribeDailyBikash,
   subscribeDailyExpenses,
   subscribeDailyMeta,
   subscribeDailySales,
   subscribeOperators,
   subscribeUserSettings,
+  updateBikashRow,
   updateExpenseRow,
   updateSaleRow,
 } from './lib/firestoreService';
 import {
   DEFAULT_PLACES,
+  type BikashEntry,
   type BusOperator,
   type CommissionOverride,
   type DailyMeta,
@@ -115,6 +121,7 @@ export default function App() {
   });
   const [sales, setSales] = useState<TicketSale[]>([]);
   const [expenses, setExpenses] = useState<ExpenseEntry[]>([]);
+  const [bikashEntries, setBikashEntries] = useState<BikashEntry[]>([]);
 
   // Opening cash local input state
   const [openingCashInput, setOpeningCashInput] = useState('');
@@ -170,8 +177,9 @@ export default function App() {
     let metaDone = false;
     let salesDone = false;
     let expDone = false;
+    let bikashDone = false;
     const checkReady = () => {
-      if (metaDone && salesDone && expDone) setDataReady(true);
+      if (metaDone && salesDone && expDone && bikashDone) setDataReady(true);
     };
 
     const uMeta = subscribeDailyMeta(selectedDate, (meta) => {
@@ -191,11 +199,17 @@ export default function App() {
       expDone = true;
       checkReady();
     });
+    const uBikash = subscribeDailyBikash(selectedDate, (rows) => {
+      setBikashEntries(rows);
+      bikashDone = true;
+      checkReady();
+    });
 
     return () => {
       uMeta();
       uSales();
       uExp();
+      uBikash();
     };
   }, [authReady, user, selectedDate]);
 
@@ -327,7 +341,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="text-sm text-slate-600">Loading Counter Hisab Nikash (Tuhin Enterprise)...</div>
+        <div className="text-sm text-slate-600">Loading কাউন্টার হিসাব নিকাশ...</div>
       </div>
     );
   }
@@ -336,23 +350,19 @@ export default function App() {
   if (!user) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-slate-300 rounded-sm p-6 shadow-sm space-y-5">
-          <div className="flex items-start justify-between gap-3">
+        <div className="w-full max-w-md bg-white border border-slate-300 rounded-sm overflow-hidden shadow-sm">
+          <div className="px-6 py-4 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-2 border-amber-400 flex items-center justify-between gap-3">
             <div>
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                  Counter Hisab Nikash
-                </h1>
-                <span className="text-sm font-semibold text-slate-700">
-                  (Tuhin Enterprise)
-                </span>
-              </div>
-              <p className="text-sm text-slate-700 mt-2">
+              <h1 className="text-2xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                কাউন্টার হিসাব নিকাশ
+              </h1>
+              <p className="text-xs text-white/90 mt-1">
                 Sign in with your counter email and password.
               </p>
             </div>
             <PWAInstallButton isInstallable={isInstallable} onInstall={install} />
           </div>
+          <div className="p-6 space-y-5">
 
           <form onSubmit={(e) => void handleEmailLogin(e)} className="space-y-4">
             <div>
@@ -401,6 +411,7 @@ export default function App() {
               {signingIn ? 'Logging in...' : 'Login'}
             </button>
           </form>
+          </div>
         </div>
       </div>
     );
@@ -410,27 +421,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-24">
-      {/* Top Header */}
-      <header className="bg-white border-b border-slate-300">
-        <div className="max-w-[1440px] mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
-              Counter Hisab Nikash
-            </h1>
-            <span className="text-base sm:text-lg font-semibold text-slate-700">
-              (Tuhin Enterprise)
-            </span>
-          </div>
+      {/* Top Header — Money-themed Emerald Green & Gold Gradient */}
+      <header className="bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-4 border-amber-400 shadow-md">
+        <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]">
+            কাউন্টার হিসাব নিকাশ
+          </h1>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-600">
+            <span className="hidden md:inline text-xs font-medium text-amber-100">
               {user.email}
             </span>
             <PWAInstallButton isInstallable={isInstallable} onInstall={install} />
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="px-3 py-1.5 text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 text-sm font-bold text-emerald-950 bg-amber-300 hover:bg-amber-200 border border-amber-200 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-sm"
             >
               <Settings className="w-4 h-4" />
               Settings
@@ -438,7 +444,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void signOut(auth)}
-              className="px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 border border-slate-300 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 text-sm font-semibold text-white bg-emerald-950/75 hover:bg-emerald-900 border border-amber-300/70 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-sm"
             >
               <LogOut className="w-4 h-4" />
               Logout
@@ -609,6 +615,20 @@ export default function App() {
               }}
             />
 
+            <BikashGrid
+              entries={bikashEntries}
+              businessDate={selectedDate}
+              onAddEntry={async (entry) => {
+                await addBikashRow(user.uid, entry);
+              }}
+              onUpdateEntry={async (id, patch) => {
+                await updateBikashRow(user.uid, id, patch);
+              }}
+              onDeleteEntry={async (id) => {
+                await deleteBikashRow(id);
+              }}
+            />
+
             <LiveSummary
               sales={sales}
               expenses={expenses}
@@ -675,7 +695,7 @@ export default function App() {
               Clear {formatDisplayDate(selectedDate)} data?
             </h2>
             <p className="text-sm text-slate-600">
-              This will permanently remove all ticket sales, expenses, and the opening cash note for{' '}
+              This will permanently remove all ticket sales, expenses, Bikash entries, and the opening cash note for{' '}
               <strong>{formatDisplayDate(selectedDate)}</strong>. All other days remain safely saved.
             </p>
             <div className="flex items-center justify-end gap-2">
