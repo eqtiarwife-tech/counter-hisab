@@ -5,6 +5,7 @@ import { formatDmyDate, parseDmyToYyyyMmDd } from '../lib/businessDay';
 interface ExcelDateCellProps {
   value: string; // YYYY-MM-DD
   ariaLabel?: string;
+  mobileLarge?: boolean;
   inputRef?: (el: HTMLInputElement | null) => void;
   onChange: (nextYyyyMmDd: string) => void;
   onBlurCommit?: (nextYyyyMmDd: string) => void;
@@ -14,6 +15,7 @@ interface ExcelDateCellProps {
 export const ExcelDateCell: React.FC<ExcelDateCellProps> = ({
   value,
   ariaLabel,
+  mobileLarge = false,
   inputRef,
   onChange,
   onBlurCommit,
@@ -60,6 +62,7 @@ export const ExcelDateCell: React.FC<ExcelDateCellProps> = ({
       <input
         ref={inputRef}
         type="text"
+        inputMode="numeric"
         value={text}
         placeholder="DD/MM/YYYY"
         aria-label={ariaLabel}
@@ -90,7 +93,11 @@ export const ExcelDateCell: React.FC<ExcelDateCellProps> = ({
             }
           }
         }}
-        className="w-full h-full pl-2 pr-7 py-1 text-[13px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-500 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-emerald-700"
+        className={`w-full h-full font-mono-num bg-transparent text-slate-950 placeholder:text-slate-500 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-emerald-700 ${
+          mobileLarge
+            ? 'pl-3 pr-11 py-2 text-base font-semibold'
+            : 'pl-2 pr-7 py-1 text-[13px]'
+        }`}
       />
       <button
         type="button"
@@ -99,11 +106,14 @@ export const ExcelDateCell: React.FC<ExcelDateCellProps> = ({
           e.preventDefault();
           openPicker();
         }}
+        onClick={() => openPicker()}
         aria-label="Open calendar picker"
         title="Pick travel date"
-        className="absolute right-1 p-1 text-slate-600 hover:text-slate-950 rounded cursor-pointer"
+        className={`absolute text-slate-600 hover:text-slate-950 rounded cursor-pointer flex items-center justify-center ${
+          mobileLarge ? 'right-0 w-11 h-11' : 'right-1 p-1'
+        }`}
       >
-        <Calendar className="w-3.5 h-3.5" />
+        <Calendar className={mobileLarge ? 'w-5 h-5' : 'w-3.5 h-3.5'} />
       </button>
       <input
         ref={nativePickerRef}

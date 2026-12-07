@@ -6,11 +6,15 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   LogOut,
   Settings,
+  Smartphone,
+  Ticket,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { BikashGrid } from './components/BikashGrid';
 import { ExpensesGrid } from './components/ExpensesGrid';
@@ -65,10 +69,18 @@ import {
   type UserSettings,
 } from './types/ledger';
 
+type MobileTab = 'sales' | 'expenses' | 'bikash' | 'summary';
+
 export default function App() {
   const { isInstallable, install } = usePWAInstall();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('sales');
+
+  const selectMobileTab = (tab: MobileTab) => {
+    setMobileTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Email & Password login state (no public sign-up)
   const [loginEmail, setLoginEmail] = useState('');
@@ -350,7 +362,7 @@ export default function App() {
   if (!user) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-slate-300 rounded-sm overflow-hidden shadow-sm">
+        <div className="w-full max-w-md bg-white border border-slate-300 rounded-2xl md:rounded-sm overflow-hidden shadow-sm">
           <div className="px-6 py-4 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-2 border-amber-400 flex items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
@@ -377,7 +389,7 @@ export default function App() {
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="counter@example.com"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+                className="w-full min-h-[48px] md:min-h-0 px-3.5 py-2.5 md:px-3 md:py-2 text-base md:text-sm border border-slate-300 rounded-xl md:rounded-sm outline-none focus:border-emerald-600"
               />
             </div>
 
@@ -393,12 +405,12 @@ export default function App() {
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="Enter password"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+                className="w-full min-h-[48px] md:min-h-0 px-3.5 py-2.5 md:px-3 md:py-2 text-base md:text-sm border border-slate-300 rounded-xl md:rounded-sm outline-none focus:border-emerald-600"
               />
             </div>
 
             {authError && (
-              <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-700 rounded-sm">
+              <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-700 rounded-xl md:rounded-sm">
                 {authError}
               </div>
             )}
@@ -406,7 +418,7 @@ export default function App() {
             <button
               type="submit"
               disabled={signingIn}
-              className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-sm cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[50px] md:min-h-0 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-base md:text-sm font-semibold rounded-xl md:rounded-sm cursor-pointer disabled:opacity-60"
             >
               {signingIn ? 'Logging in...' : 'Login'}
             </button>
@@ -421,8 +433,38 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-24">
-      {/* Top Header — Money-themed Emerald Green & Gold Gradient */}
-      <header className="bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-4 border-amber-400 shadow-md">
+      {/* Mobile Sticky Top Bar */}
+      <header className="md:hidden sticky top-0 z-30 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-2 border-amber-400 shadow-md">
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <h1 className="text-xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] truncate">
+            কাউন্টার হিসাব নিকাশ
+          </h1>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton isInstallable={isInstallable} onInstall={install} />
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings"
+              title="Settings"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-emerald-950 bg-amber-300 hover:bg-amber-200 border border-amber-200 rounded-xl cursor-pointer shadow-sm"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              aria-label="Logout"
+              title="Logout"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white bg-emerald-950/75 hover:bg-emerald-900 border border-amber-300/70 rounded-xl cursor-pointer shadow-sm"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Desktop Top Header — Money-themed Emerald Green & Gold Gradient (Preserved) */}
+      <header className="hidden md:block bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-4 border-amber-400 shadow-md">
         <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]">
             কাউন্টার হিসাব নিকাশ
@@ -453,9 +495,124 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content with generous >= 32px (36px / space-y-9) vertical gaps between sections */}
-      <div className="max-w-[1440px] mx-auto px-4 pt-6 space-y-9">
-        <div className="bg-cyan-100 border-2 border-cyan-500 rounded-sm p-3 flex flex-wrap items-center justify-between gap-3">
+      {/* Main Content */}
+      <div className="max-w-[1440px] mx-auto px-3 md:px-4 pt-3.5 md:pt-6 space-y-4 md:space-y-9">
+        {/* Mobile Date & Opening Cash Cards */}
+        <div className="md:hidden space-y-3">
+          <div className="bg-cyan-100 border-2 border-cyan-500 rounded-2xl p-3 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(addDays(selectedDate, -1))}
+                aria-label="Previous day"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-xl cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                    setSelectedDate(e.target.value);
+                  }
+                }}
+                aria-label="Select business day"
+                className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 text-base font-mono-num font-bold border border-cyan-400 rounded-xl bg-white text-slate-900 outline-none focus:border-cyan-700"
+              />
+
+              <button
+                type="button"
+                onClick={() => setSelectedDate(addDays(selectedDate, 1))}
+                aria-label="Next day"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-xl cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-cyan-950">
+              {isToday ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="text-cyan-900">Today</strong>
+                  <span>({formatDisplayDate(selectedDate)})</span>
+                  <span className="font-mono-num font-bold text-cyan-950 bg-white border border-cyan-400 px-2 py-0.5 rounded-lg">
+                    {rolloverCountdown} left
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    <strong className="text-amber-900">History</strong> ({formatDisplayDate(selectedDate)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(currentBusinessDate)}
+                    className="px-2.5 py-1 text-xs font-bold bg-cyan-700 text-white rounded-lg cursor-pointer"
+                  >
+                    Today
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(true)}
+                className="min-h-[36px] px-2.5 py-1 text-xs font-bold text-red-700 bg-white border border-red-400 rounded-lg flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-orange-200 border-2 border-orange-500 rounded-2xl p-3 space-y-2">
+            <div className="text-xs font-extrabold text-orange-950">
+              Opening Cash (Rubber Band Note — Separate)
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex items-center border border-orange-400 bg-white rounded-xl overflow-hidden">
+                <span className="px-3 py-2 text-sm font-bold bg-orange-300 border-r border-orange-400 text-orange-950">
+                  ৳
+                </span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  placeholder="0"
+                  value={openingCashInput}
+                  aria-label="Opening cash amount"
+                  onChange={(e) => setOpeningCashInput(e.target.value)}
+                  onBlur={() => void handleSaveOpeningCash()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="flex-1 min-h-[46px] px-3 py-1.5 text-lg font-bold font-mono-num text-right text-slate-900 bg-white outline-none"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Note (e.g. tied with rubber band)"
+                value={openingNoteInput}
+                aria-label="Opening cash note"
+                onChange={(e) => setOpeningNoteInput(e.target.value)}
+                onBlur={() => void handleSaveOpeningCash()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="w-full min-h-[46px] px-3 py-1.5 text-base bg-white border border-orange-400 rounded-xl outline-none focus:border-orange-700"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Date Strip (Preserved) */}
+        <div className="hidden md:flex bg-cyan-100 border-2 border-cyan-500 rounded-sm p-3 flex-wrap items-center justify-between gap-3">
           {/* Date navigation */}
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -528,8 +685,8 @@ export default function App() {
           </button>
         </div>
 
-        {/* Opening Cash Separate Note */}
-        <div className="bg-orange-200 border-2 border-orange-500 rounded-sm px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Desktop Opening Cash Separate Note (Preserved) */}
+        <div className="hidden md:flex bg-orange-200 border-2 border-orange-500 rounded-sm px-3 py-2.5 flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-bold text-orange-950">
               Opening Cash (Rubber Band Note — Kept Separate):
@@ -576,75 +733,211 @@ export default function App() {
 
         {/* Main Spreadsheets & Summary */}
         {!dataReady ? (
-          <div className="bg-white border border-slate-300 rounded-sm p-6 text-sm text-slate-600">
+          <div className="bg-white border border-slate-300 rounded-2xl md:rounded-sm p-6 text-sm text-slate-600">
             Loading {formatDisplayDate(selectedDate)} ledger...
           </div>
         ) : (
-          <div className="space-y-9">
-            <TicketSalesGrid
-              sales={sales}
-              businessDate={selectedDate}
-              operators={operators}
-              overrides={overrides}
-              places={settings.places}
-              onAddSale={async (sale) => {
-                await addSaleRow(user.uid, sale);
-              }}
-              onUpdateSale={async (id, patch) => {
-                await updateSaleRow(user.uid, id, patch);
-              }}
-              onDeleteSale={async (id) => {
-                await deleteSaleRow(id);
-              }}
-              onAddOperator={(name) => handleAddOperator(name)}
-              onAddCoach={handleAddCoach}
-              onAddPlace={handleAddPlace}
-            />
+          <>
+            {/* Mobile Tabbed View (1 section at a time, zero clutter) */}
+            <div className="md:hidden">
+              {mobileTab === 'sales' && (
+                <TicketSalesGrid
+                  sales={sales}
+                  businessDate={selectedDate}
+                  operators={operators}
+                  overrides={overrides}
+                  places={settings.places}
+                  onAddSale={async (sale) => {
+                    await addSaleRow(user.uid, sale);
+                  }}
+                  onUpdateSale={async (id, patch) => {
+                    await updateSaleRow(user.uid, id, patch);
+                  }}
+                  onDeleteSale={async (id) => {
+                    await deleteSaleRow(id);
+                  }}
+                  onAddOperator={(name) => handleAddOperator(name)}
+                  onAddCoach={handleAddCoach}
+                  onAddPlace={handleAddPlace}
+                />
+              )}
 
-            <ExpensesGrid
-              expenses={expenses}
-              businessDate={selectedDate}
-              onAddExpense={async (exp) => {
-                await addExpenseRow(user.uid, exp);
-              }}
-              onUpdateExpense={async (id, patch) => {
-                await updateExpenseRow(user.uid, id, patch);
-              }}
-              onDeleteExpense={async (id) => {
-                await deleteExpenseRow(id);
-              }}
-            />
+              {mobileTab === 'expenses' && (
+                <ExpensesGrid
+                  expenses={expenses}
+                  businessDate={selectedDate}
+                  onAddExpense={async (exp) => {
+                    await addExpenseRow(user.uid, exp);
+                  }}
+                  onUpdateExpense={async (id, patch) => {
+                    await updateExpenseRow(user.uid, id, patch);
+                  }}
+                  onDeleteExpense={async (id) => {
+                    await deleteExpenseRow(id);
+                  }}
+                />
+              )}
 
-            <BikashGrid
-              entries={bikashEntries}
-              businessDate={selectedDate}
-              onAddEntry={async (entry) => {
-                await addBikashRow(user.uid, entry);
-              }}
-              onUpdateEntry={async (id, patch) => {
-                await updateBikashRow(user.uid, id, patch);
-              }}
-              onDeleteEntry={async (id) => {
-                await deleteBikashRow(id);
-              }}
-            />
+              {mobileTab === 'bikash' && (
+                <BikashGrid
+                  entries={bikashEntries}
+                  businessDate={selectedDate}
+                  onAddEntry={async (entry) => {
+                    await addBikashRow(user.uid, entry);
+                  }}
+                  onUpdateEntry={async (id, patch) => {
+                    await updateBikashRow(user.uid, id, patch);
+                  }}
+                  onDeleteEntry={async (id) => {
+                    await deleteBikashRow(id);
+                  }}
+                />
+              )}
 
-            <LiveSummary
-              sales={sales}
-              expenses={expenses}
-              operators={operators}
-            />
+              {mobileTab === 'summary' && (
+                <div className="space-y-4">
+                  <LiveSummary
+                    sales={sales}
+                    expenses={expenses}
+                    operators={operators}
+                  />
+                  {settings.showMonthlySummary && (
+                    <MonthlySummary
+                      initialMonth={selectedDate.slice(0, 7)}
+                      operators={operators}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
 
-            {/* Monthly Summary: strictly hidden unless toggled ON in Settings */}
-            {settings.showMonthlySummary && (
-              <MonthlySummary
-                initialMonth={selectedDate.slice(0, 7)}
+            {/* Desktop Stacked Layout (Preserved) */}
+            <div className="hidden md:block space-y-9">
+              <TicketSalesGrid
+                sales={sales}
+                businessDate={selectedDate}
+                operators={operators}
+                overrides={overrides}
+                places={settings.places}
+                onAddSale={async (sale) => {
+                  await addSaleRow(user.uid, sale);
+                }}
+                onUpdateSale={async (id, patch) => {
+                  await updateSaleRow(user.uid, id, patch);
+                }}
+                onDeleteSale={async (id) => {
+                  await deleteSaleRow(id);
+                }}
+                onAddOperator={(name) => handleAddOperator(name)}
+                onAddCoach={handleAddCoach}
+                onAddPlace={handleAddPlace}
+              />
+
+              <ExpensesGrid
+                expenses={expenses}
+                businessDate={selectedDate}
+                onAddExpense={async (exp) => {
+                  await addExpenseRow(user.uid, exp);
+                }}
+                onUpdateExpense={async (id, patch) => {
+                  await updateExpenseRow(user.uid, id, patch);
+                }}
+                onDeleteExpense={async (id) => {
+                  await deleteExpenseRow(id);
+                }}
+              />
+
+              <BikashGrid
+                entries={bikashEntries}
+                businessDate={selectedDate}
+                onAddEntry={async (entry) => {
+                  await addBikashRow(user.uid, entry);
+                }}
+                onUpdateEntry={async (id, patch) => {
+                  await updateBikashRow(user.uid, id, patch);
+                }}
+                onDeleteEntry={async (id) => {
+                  await deleteBikashRow(id);
+                }}
+              />
+
+              <LiveSummary
+                sales={sales}
+                expenses={expenses}
                 operators={operators}
               />
-            )}
-          </div>
+
+              {/* Monthly Summary: strictly hidden unless toggled ON in Settings */}
+              {settings.showMonthlySummary && (
+                <MonthlySummary
+                  initialMonth={selectedDate.slice(0, 7)}
+                  operators={operators}
+                />
+              )}
+            </div>
+          </>
         )}
       </div>
+
+      {/* Mobile Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile sections"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-300 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
+      >
+        <div className="grid grid-cols-4 h-16 px-1">
+          <button
+            type="button"
+            onClick={() => selectMobileTab('sales')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer transition-colors ${
+              mobileTab === 'sales'
+                ? 'text-blue-700 font-extrabold bg-blue-50'
+                : 'text-slate-600 font-semibold hover:text-slate-900'
+            }`}
+          >
+            <Ticket className="w-5 h-5" />
+            <span className="text-[11px] leading-tight">Ticket Sales</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectMobileTab('expenses')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer transition-colors ${
+              mobileTab === 'expenses'
+                ? 'text-purple-700 font-extrabold bg-purple-50'
+                : 'text-slate-600 font-semibold hover:text-slate-900'
+            }`}
+          >
+            <Wallet className="w-5 h-5" />
+            <span className="text-[11px] leading-tight">Expenses</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectMobileTab('bikash')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer transition-colors ${
+              mobileTab === 'bikash'
+                ? 'text-rose-700 font-extrabold bg-rose-50'
+                : 'text-slate-600 font-semibold hover:text-slate-900'
+            }`}
+          >
+            <Smartphone className="w-5 h-5" />
+            <span className="text-[11px] leading-tight">Bikash</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectMobileTab('summary')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer transition-colors ${
+              mobileTab === 'summary'
+                ? 'text-emerald-700 font-extrabold bg-emerald-50'
+                : 'text-slate-600 font-semibold hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-5 h-5" />
+            <span className="text-[11px] leading-tight">Summary</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Floating Draggable Microphone Voice Assistant */}
       <VoiceAssistant
@@ -652,8 +945,21 @@ export default function App() {
         operators={operators}
         overrides={overrides}
         places={settings.places}
+        hintKind={
+          mobileTab === 'expenses'
+            ? 'expense'
+            : mobileTab === 'bikash'
+              ? 'bikash'
+              : 'sale'
+        }
         onConfirmSave={async (sale) => {
           await addSaleRow(user.uid, sale);
+        }}
+        onSaveExpense={async (exp) => {
+          await addExpenseRow(user.uid, exp);
+        }}
+        onSaveBikash={async (entry) => {
+          await addBikashRow(user.uid, entry);
         }}
       />
 
@@ -690,7 +996,7 @@ export default function App() {
       {/* Clear Today's Data Confirmation Dialog */}
       {confirmClearOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-300 rounded-sm shadow-xl max-w-md w-full p-5 space-y-4">
+          <div className="bg-white border border-slate-300 rounded-2xl md:rounded-sm shadow-xl max-w-md w-full p-5 space-y-4">
             <h2 className="text-base font-bold text-slate-900">
               Clear {formatDisplayDate(selectedDate)} data?
             </h2>
@@ -702,7 +1008,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setConfirmClearOpen(false)}
-                className="px-3.5 py-1.5 text-sm font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-sm cursor-pointer"
+                className="min-h-[44px] md:min-h-0 px-4 py-2 md:px-3.5 md:py-1.5 text-sm font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-xl md:rounded-sm cursor-pointer"
               >
                 Cancel
               </button>
@@ -710,7 +1016,7 @@ export default function App() {
                 type="button"
                 disabled={clearing}
                 onClick={() => void handleClearDay()}
-                className="px-4 py-1.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-sm cursor-pointer disabled:opacity-60"
+                className="min-h-[44px] md:min-h-0 px-4 py-2 md:py-1.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl md:rounded-sm cursor-pointer disabled:opacity-60"
               >
                 {clearing ? 'Clearing...' : 'Yes, Clear This Day'}
               </button>

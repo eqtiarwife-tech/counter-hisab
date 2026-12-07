@@ -4,7 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,6 +29,20 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxAttempts) break;
+      await new Promise((r) => setTimeout(r, 250 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
@@ -41,9 +55,11 @@ app.post('/api/parse-voice', async (req, res) => {
       return;
     }
 
-    const transcript = typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 1000) : '';
+    const transcript = typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 1200) : '';
     const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.slice(0, 8_000_000) : '';
     const mimeType = typeof body.mimeType === 'string' ? body.mimeType.slice(0, 100) : 'audio/webm';
+    const hintKind =
+      body.hintKind === 'expense' || body.hintKind === 'bikash' ? body.hintKind : 'sale';
     const businessDate =
       typeof body.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.businessDate)
         ? body.businessDate
@@ -82,36 +98,33 @@ app.post('/api/parse-voice', async (req, res) => {
       return;
     }
 
-    const systemInstruction = `You are a smart, error-correcting bus ticket counter assistant for "Counter Hisab Nikash (Tuhin Enterprise)" in Bangladesh.
-The counter agent speaks mostly in Bengali (বাংলা), or a mix of Bengali, Banglish, English, and Hindi.
-Speech recognition or audio may contain background noise, accent variations, homophone typos, or cut-off words from network lag.
-Your job is to intelligently correct mistakes, infer what the agent meant using the counter context, and return clean structured fields.
+    const systemInstruction = `You are an expert, error-correcting Bengali bus ticket counter AI assistant for "কাউন্টার হিসাব নিকাশ" in Bangladesh.
+The user speaks in Bengali (বাংলা), Banglish, or mixed Bengali/English at a busy, noisy bus counter, often with speech-to-text typos, stutters, self-corrections ("না সরি..."), background chatter, or dropped words from network lag.
 
 Context:
 - Today's business date: ${businessDate}
+- Active UI section hint (only use if speech is genuinely ambiguous): ${hintKind}
 - Known operators & coaches: ${JSON.stringify(operators)}
 - Known places: ${JSON.stringify(places)}
 
-Smart Correction & Extraction Rules:
-1. Operator correction: Fix phonetic/ASR mistakes across Bengali & English:
-   - "এনা", "এনে", "অ্যানা", "ইনা", "হেনা", "ena" -> "Ena"
-   - "লাল সবুজ", "লালসবুজ", "লাল সাবুজ", "লাল সুবুজ", "লাল সাপুজ", "lal sabuj" -> "Lal Sabuj"
-   - "ইম্পেরিয়াল", "ইম্পেরিয়াল", "ইম্পিরিয়াল", "এম্পেরিয়াল", "imperial" -> "Imperial"
-   - Or best fuzzy match against Known operators.
-2. Coach number correction: Match coach numbers accurately (e.g., "২০৫ সিটিজি", "দুইশো পাঁচ চিটাগং", "205 chittagong" -> "205 CTG"; "৭৯২" -> "792"; "৫৮০" -> "580"). Prefer exact/closest match in the matched operator's coaches list.
-3. Travel date: Parse travelDate into YYYY-MM-DD relative to ${businessDate}:
-   - "আজ" / "আজকে" / "today" -> ${businessDate}
-   - "কাল" / "কালকে" / "আগামীকাল" / "tomorrow" -> +1 day from ${businessDate}
-   - "পরশু" / "আগামী পরশু" -> +2 days from ${businessDate}
-   - "১৫ তারিখ" / "পনেরো তারিখ" / "fifteenth" -> 15th of current month (or next month if passed, within 30 days). Default to ${businessDate} if not mentioned.
-4. From & To places: Translate/correct Bengali place names to standard English names matching Known places where possible:
-   - "ঢাকা" -> "Dhaka", "চট্টগ্রাম"/"চিটাগং"/"চিটাগাং" -> "Chattogram", "কক্সবাজার"/"কক্স" -> "Cox's Bazar", "ফেনী"/"ফেনি" -> "Feni", "কুমিল্লা" -> "Comilla", "সিলেট" -> "Sylhet", "নোয়াখালী" -> "Noakhali", "রাজশাহী" -> "Rajshahi", "খুলনা" -> "Khulna", "বরিশাল" -> "Barishal", "রংপুর" -> "Rangpur", "বগুড়া" -> "Bogura", "ময়মনসিংহ" -> "Mymensingh", "চাঁদপুর" -> "Chandpur", "লক্ষ্মীপুর" -> "Lakshmipur", "ব্রাহ্মণবাড়িয়া" -> "Brahmanbaria".
-   - Watch for "X থেকে Y" / "X টু Y" / "from X to Y". Leave "" if not mentioned.
-5. Tickets count: Parse spoken Bengali/English counts ("একটা"/"একটি" = 1, "দুটো"/"দুইটা" = 2, "তিনটা" = 3, etc.). Default to 1 if unspecified.
-6. Total taka: Understand Bengali spoken amounts ("পাঁচশো" = 500, "সাড়ে পাঁচশো" = 550, "বারোশো" = 1200, "পনেরোশো" = 1500, "দেড় হাজার" = 1500, "দুই হাজার" = 2000, "আড়াই হাজার" = 2500).
-7. Cash received: If cash/নগদ/পেলাম/দিছে amount is spoken, use it; otherwise if totalTaka > 0, set cashReceived equal to totalTaka.
-8. Due: Default to 0 unless explicitly spoken ("বাকি"/"বাকী"/"due"). NEVER auto-calculate due as totalTaka minus cashReceived.
-9. Corrected transcript: Return the clean, corrected, natural transcription of what the agent meant in "transcript".`;
+Your Job:
+1. Listen carefully to the raw audio (when provided) AND/OR read the noisy ASR transcript. If raw audio is present and disagrees with noisy ASR text, ALWAYS trust what the speaker actually said in the audio.
+2. Automatically fix Bengali spelling, phonetic ASR errors, and mid-sentence self-corrections (e.g., "দুইটা টিকিট সরি তিনটা" -> 3 tickets; "পাঁচশো না ছয়শো" -> 600).
+3. Classify intent into "entryKind":
+   - "sale": ticket sale (bus operator, coach, route, ticket count, fare, or default if general counter sale).
+   - "expense": counter expense ("খরচ", "চা/নাস্তা", "বিল", "ভাড়া") OR person money given ("দিলাম", "ধার") OR person money taken ("নিলাম", "পেলাম", "জমা") when no ticket sale is being logged.
+   - "bikash": money owed to Bikash ("বিকাশ", "বিকাশে পাবে", "বিকাশ বাকি") when no ticket sale is being logged.
+4. For "sale":
+   - Fix phonetic operator names ("এনা"/"হেনা"/"ইনা"/"অ্যানা" -> "Ena", "লাল সবুজ"/"লালসবুজ"/"সাবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল"/"এম্পেরিয়াল" -> "Imperial", or closest Known operator).
+   - Fix coach numbers ("২০৫ সিটিজি"/"দুইশো পাঁচ চিটাগং" -> "205 CTG", "৭৯২" -> "792", matching operator coaches).
+   - Parse travelDate into YYYY-MM-DD relative to ${businessDate} ("আজ"=today, "কাল"/"আগামীকাল"=+1 day, "পরশু"=+2 days, "১৫ তারিখ"=15th). Default to ${businessDate}.
+   - Translate/normalize Bangladeshi places into Known places ("ঢাকা"->"Dhaka", "চট্টগ্রাম"/"চিটাগং"->"Chattogram", "কক্সবাজার"->"Cox's Bazar", "ফেনী"->"Feni", "কুমিল্লা"->"Comilla", "সিলেট"->"Sylhet", "নোয়াখালী"->"Noakhali").
+   - Parse Bengali spoken amounts accurately ("পাঁচশো"=500, "সাড়ে পাঁচশো"=550, "বারোশো"=1200, "দেড় হাজার"=1500, "পৌনে দুই হাজার"=1750, "আড়াই হাজার"=2500).
+   - If cashReceived is not separately spoken and totalTaka > 0, set cashReceived = totalTaka.
+   - NEVER auto-calculate due = totalTaka - cashReceived. Set due = 0 unless explicitly spoken ("বাকি"/"due").
+5. For "expense": set expenseType ("expense" | "given" | "taken"), personName, reason, and amount.
+6. For "bikash": set bikashNote (short clean summary) and amount.
+7. Set "transcript" to the cleaned, corrected Bengali/English sentence of what the user meant, and "correctionNote" to a concise 1-line note of key corrections (or "" if none).`;
 
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     if (audioBase64) {
@@ -124,80 +137,120 @@ Smart Correction & Extraction Rules:
       });
       parts.push({
         text: transcript
-          ? `Listen to the audio and also consider this speech text: "${transcript}". Extract the bus ticket sale fields.`
-          : 'Listen to this bus ticket counter voice entry (Bengali, Hindi, or English) and extract the ticket sale fields.',
+          ? `Listen to the voice audio (primary truth) and also check this live browser speech text: "${transcript}". Correct any errors and extract all ledger fields.`
+          : 'Listen carefully to this noisy Bengali bus counter voice recording, ignore background chatter, correct errors, and extract all ledger fields.',
       });
     } else {
       parts.push({
-        text: `Parse this bus ticket counter voice entry into structured fields: "${transcript}"`,
+        text: `Correct speech recognition errors and extract counter ledger fields from: "${transcript}"`,
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            transcript: {
-              type: Type.STRING,
-              description: 'Exact text understood from the speech or audio.',
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              entryKind: {
+                type: Type.STRING,
+                enum: ['sale', 'expense', 'bikash'],
+                description: 'Detected ledger section intent.',
+              },
+              transcript: {
+                type: Type.STRING,
+                description: 'Cleaned, error-corrected transcription of what the user meant.',
+              },
+              correctionNote: {
+                type: Type.STRING,
+                description: 'Brief summary of any auto-corrections applied, or empty string.',
+              },
+              operator: {
+                type: Type.STRING,
+                description: 'Matched bus operator name (e.g. Ena, Lal Sabuj, Imperial).',
+              },
+              coachNumber: {
+                type: Type.STRING,
+                description: 'Coach number (e.g. 205 CTG, 792, 580).',
+              },
+              travelDate: {
+                type: Type.STRING,
+                description: 'Travel date in YYYY-MM-DD format.',
+              },
+              fromPlace: {
+                type: Type.STRING,
+                description: 'Origin place name, or empty string.',
+              },
+              toPlace: {
+                type: Type.STRING,
+                description: 'Destination place name, or empty string.',
+              },
+              tickets: {
+                type: Type.NUMBER,
+                description: 'Number of tickets sold.',
+              },
+              totalTaka: {
+                type: Type.NUMBER,
+                description: 'Total ticket fare in Taka.',
+              },
+              cashReceived: {
+                type: Type.NUMBER,
+                description: 'Cash received in Taka.',
+              },
+              due: {
+                type: Type.NUMBER,
+                description: 'Manual due amount in Taka, defaulting to 0 unless explicitly spoken.',
+              },
+              expenseType: {
+                type: Type.STRING,
+                enum: ['expense', 'given', 'taken'],
+                description: 'Expense type when entryKind is expense.',
+              },
+              personName: {
+                type: Type.STRING,
+                description: 'Person name when entryKind is expense.',
+              },
+              reason: {
+                type: Type.STRING,
+                description: 'Reason or note when entryKind is expense.',
+              },
+              bikashNote: {
+                type: Type.STRING,
+                description: 'Note when entryKind is bikash.',
+              },
+              amount: {
+                type: Type.NUMBER,
+                description: 'Amount in Taka when entryKind is expense or bikash.',
+              },
             },
-            operator: {
-              type: Type.STRING,
-              description: 'Matched bus operator name (e.g. Ena, Lal Sabuj, Imperial).',
-            },
-            coachNumber: {
-              type: Type.STRING,
-              description: 'Coach number (e.g. 205 CTG, 792, 580).',
-            },
-            travelDate: {
-              type: Type.STRING,
-              description: 'Travel date in YYYY-MM-DD format.',
-            },
-            fromPlace: {
-              type: Type.STRING,
-              description: 'Origin place name, or empty string if not mentioned.',
-            },
-            toPlace: {
-              type: Type.STRING,
-              description: 'Destination place name, or empty string if not mentioned.',
-            },
-            tickets: {
-              type: Type.NUMBER,
-              description: 'Number of tickets sold.',
-            },
-            totalTaka: {
-              type: Type.NUMBER,
-              description: 'Total ticket fare in Taka.',
-            },
-            cashReceived: {
-              type: Type.NUMBER,
-              description: 'Cash received in Taka.',
-            },
-            due: {
-              type: Type.NUMBER,
-              description: 'Manual due amount in Taka, defaulting to 0 unless explicitly spoken.',
-            },
+            required: [
+              'entryKind',
+              'transcript',
+              'correctionNote',
+              'operator',
+              'coachNumber',
+              'travelDate',
+              'fromPlace',
+              'toPlace',
+              'tickets',
+              'totalTaka',
+              'cashReceived',
+              'due',
+              'expenseType',
+              'personName',
+              'reason',
+              'bikashNote',
+              'amount',
+            ],
           },
-          required: [
-            'transcript',
-            'operator',
-            'coachNumber',
-            'travelDate',
-            'fromPlace',
-            'toPlace',
-            'tickets',
-            'totalTaka',
-            'cashReceived',
-            'due',
-          ],
         },
-      },
-    });
+      }),
+    );
 
     const jsonText = (response.text ?? '{}').trim();
     const parsed = JSON.parse(jsonText);

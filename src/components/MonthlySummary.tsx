@@ -70,9 +70,9 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
     .reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
   return (
-    <section className="bg-pink-100 border-2 border-pink-500 rounded-sm overflow-hidden">
-      <div className="px-3 py-2.5 bg-pink-600 text-white border-b border-pink-500 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-bold text-white">
+    <section className="bg-pink-100 border-2 border-pink-500 rounded-2xl md:rounded-sm overflow-hidden">
+      <div className="px-3.5 py-3 md:px-3 md:py-2.5 bg-pink-600 text-white border-b border-pink-500 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base md:text-sm font-bold text-white">
           Monthly Summary
         </h2>
         <div className="flex items-center gap-2">
@@ -84,7 +84,7 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
             type="month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-2.5 py-1 text-sm font-mono-num bg-white text-slate-900 border border-pink-300 rounded-sm outline-none focus:border-pink-800"
+            className="min-h-[44px] md:min-h-0 px-2.5 py-1 text-base md:text-sm font-mono-num bg-white text-slate-900 border border-pink-300 rounded-xl md:rounded-sm outline-none focus:border-pink-800"
           />
         </div>
       </div>
@@ -122,7 +122,43 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
             </div>
           </div>
 
-          <div className="overflow-x-auto excel-grid-scroll bg-pink-50">
+          {/* Mobile Per-Operator Cards */}
+          <div className="md:hidden p-3 space-y-2.5 bg-pink-50">
+            {Array.from(opMap.values()).map((op) => (
+              <div
+                key={op.name}
+                className="bg-white border border-pink-300 rounded-2xl p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between pb-1.5 border-b border-pink-100">
+                  <span className="text-base font-extrabold text-slate-950">{op.name}</span>
+                  <span className="px-2.5 py-0.5 text-xs font-bold font-mono-num bg-pink-100 text-pink-950 rounded-lg">
+                    {op.tickets} tickets
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-sm font-mono-num">
+                  <div>
+                    <div className="text-[11px] font-sans text-slate-600">Sales</div>
+                    <div className="font-bold text-slate-950">৳{formatTaka(op.totalTaka)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-sans text-slate-600">Cash</div>
+                    <div className="font-bold text-slate-950">৳{formatTaka(op.cashReceived)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-sans text-slate-600">Due</div>
+                    <div className="font-bold text-slate-800">৳{formatTaka(op.due)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-sans text-slate-600">Commission</div>
+                    <div className="font-bold text-emerald-900">৳{formatTaka(op.commission)}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (Preserved) */}
+          <div className="hidden md:block overflow-x-auto excel-grid-scroll bg-pink-50">
             <table className="w-full border-collapse text-left min-w-[600px]">
               <thead>
                 <tr className="bg-pink-200 border-b border-pink-400 text-[13px] font-semibold text-pink-950">

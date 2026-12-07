@@ -1,24 +1,34 @@
-import type { BusOperator, ParsedVoiceSale } from '../types/ledger';
+import type {
+  BusOperator,
+  ExpenseEntryType,
+  ParsedVoiceSale,
+  VoiceEntryKind,
+} from '../types/ledger';
 import { addDays, formatYyyyMmDd } from './businessDay';
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, a: 1, single: 1, ek: 1, ekta: 1, এক: 1, একটা: 1, একটি: 1, একজন: 1, एक: 1,
-  two: 2, couple: 2, dui: 2, duita: 2, duto: 2, do: 2, দুই: 2, দুইটা: 2, দুটো: 2, দুটি: 2, দুজন: 2, दो: 2,
-  three: 3, tin: 3, tinta: 3, teen: 3, তিন: 3, তিনটা: 3, তিনটি: 3, তিনটে: 3, तीन: 3,
-  four: 4, char: 4, charta: 4, চার: 4, চারটা: 4, চারটি: 4, চারটে: 4, चार: 4,
-  five: 5, pach: 5, pachta: 5, paanch: 5, পাঁচ: 5, পাচ: 5, পাঁচটা: 5, পাঁচটি: 5, পাঁচজন: 5, पांच: 5,
-  six: 6, choy: 6, chhe: 6, ছয়: 6, ছয়: 6, ছয়টা: 6, ছয়টা: 6, ছয়টি: 6, छह: 6,
-  seven: 7, sat: 7, saat: 7, সাত: 7, সাতটা: 7, সাতটি: 7, सात: 7,
+  two: 2, couple: 2, dui: 2, duita: 2, duto: 2, do: 2, দুই: 2, দুইটা: 2, দুটো: 2, দুটি: 2, দুজন: 2, দুটা: 2, दो: 2,
+  three: 3, tin: 3, tinta: 3, teen: 3, তিন: 3, তিনটা: 3, তিনটি: 3, তিনটে: 3, তিনজন: 3, तीन: 3,
+  four: 4, char: 4, charta: 4, চার: 4, চারটা: 4, চারটি: 4, চারটে: 4, চারজন: 4, चार: 4,
+  five: 5, pach: 5, pachta: 5, paanch: 5, পাঁচ: 5, পাচ: 5, পাঁচটা: 5, পাচটা: 5, পাঁচটি: 5, পাঁচজন: 5, पांच: 5,
+  six: 6, choy: 6, chhe: 6, ছয়: 6, ছয়: 6, ছয়টা: 6, ছয়টা: 6, ছয়টি: 6, ছয়টি: 6, छह: 6,
+  seven: 7, sat: 7, saat: 7, সাত: 7, সাতটা: 7, সাতটি: 7, সাতজন: 7, सात: 7,
   eight: 8, aat: 8, aath: 8, আট: 8, আটটা: 8, আটটি: 8, आठ: 8,
   nine: 9, noy: 9, nau: 9, নয়: 9, নয়: 9, নয়টা: 9, নয়টা: 9, नौ: 9,
   ten: 10, dosh: 10, das: 10, দশ: 10, দশটা: 10, দশটি: 10, दस: 10,
-  eleven: 11, এগারো: 11, twelve: 12, বারো: 12,
-  fifteen: 15, পনেরো: 15, twenty: 20, বিশ: 20, কুড়ি: 20,
+  eleven: 11, এগারো: 11, এগারোটা: 11,
+  twelve: 12, বারো: 12, বারোটা: 12,
+  fifteen: 15, পনেরো: 15,
+  twenty: 20, বিশ: 20, কুড়ি: 20,
 };
 
 const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
+  { pattern: /সাড়ে\s*তিন\s*হাজার|সাড়ে\s*তিন\s*হাজার/i, value: 3500 },
   { pattern: /আড়াই\s*হাজার|আড়াই\s*হাজার|arai\s*hajar/i, value: 2500 },
+  { pattern: /পৌনে\s*দুই\s*হাজার|পৌনে\s*দু\s*হাজার/i, value: 1750 },
   { pattern: /দেড়\s*হাজার|দেড়\s*হাজার|der\s*hajar/i, value: 1500 },
+  { pattern: /সোয়া\s*এক\s*হাজার|সোয়া\s*এক\s*হাজার|সোয়া\s*হাজার/i, value: 1250 },
   { pattern: /সাড়ে\s*নয়শ(?:ো)?|সাড়ে\s*নয়শ(?:ো)?/i, value: 950 },
   { pattern: /সাড়ে\s*আটশ(?:ো)?|সাড়ে\s*আটশ(?:ো)?/i, value: 850 },
   { pattern: /সাড়ে\s*সাতশ(?:ো)?|সাড়ে\s*সাতশ(?:ো)?/i, value: 750 },
@@ -26,12 +36,13 @@ const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /সাড়ে\s*পাঁচশ(?:ো)?|সাড়ে\s*পাচশ(?:ো)?/i, value: 550 },
   { pattern: /সাড়ে\s*চারশ(?:ো)?|সাড়ে\s*চারশ(?:ো)?/i, value: 450 },
   { pattern: /সাড়ে\s*তিনশ(?:ো)?|সাড়ে\s*তিনশ(?:ো)?/i, value: 350 },
-  { pattern: /দুই\s*হাজার|দু\s*হাজার|dui\s*hajar/i, value: 2000 },
-  { pattern: /তিন\s*হাজার|tin\s*hajar/i, value: 3000 },
-  { pattern: /চার\s*হাজার|char\s*hajar/i, value: 4000 },
   { pattern: /পাঁচ\s*হাজার|pach\s*hajar/i, value: 5000 },
+  { pattern: /চার\s*হাজার|char\s*hajar/i, value: 4000 },
+  { pattern: /তিন\s*হাজার|tin\s*hajar/i, value: 3000 },
+  { pattern: /দুই\s*হাজার|দু\s*হাজার|dui\s*hajar/i, value: 2000 },
   { pattern: /এক\s*হাজার|হাজার|ek\s*hajar/i, value: 1000 },
   { pattern: /আঠারো\s*শ(?:ো|ত)?|আঠারোশো/i, value: 1800 },
+  { pattern: /সতেরো\s*শ(?:ো|ত)?|সতেরোশো/i, value: 1700 },
   { pattern: /ষোল\s*শ(?:ো|ত)?|ষোলোশো/i, value: 1600 },
   { pattern: /পনেরো\s*শ(?:ো|ত)?|পনেরোশো/i, value: 1500 },
   { pattern: /চৌদ্দ\s*শ(?:ো|ত)?|চৌদ্দশো/i, value: 1400 },
@@ -47,16 +58,17 @@ const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /তিন\s*শ(?:ো|ত)?|তিনশো/i, value: 300 },
   { pattern: /দুই\s*শ(?:ো|ত)?|দুইশো|দুশো/i, value: 200 },
   { pattern: /এক\s*শ(?:ো|ত)?|একশো/i, value: 100 },
+  { pattern: /পঞ্চাশ/i, value: 50 },
 ];
 
 const PLACE_ALIASES: Array<{ pattern: RegExp; canonical: string }> = [
-  { pattern: /ঢাকা|ঢাকায়|ঢাকায়|\bdhaka\b/i, canonical: 'Dhaka' },
-  { pattern: /চট্টগ্রাম|চট্রগ্রাম|চিটাগং|চিটাগাং|চাঁটগাঁ|\bchattogram\b|\bchittagong\b/i, canonical: 'Chattogram' },
-  { pattern: /কক্সবাজার|কক্স\s*বাজার|\bcox'?s\s*bazar\b|\bcoxsbazar\b/i, canonical: "Cox's Bazar" },
-  { pattern: /ফেনী|ফেনি|\bfeni\b/i, canonical: 'Feni' },
-  { pattern: /কুমিল্লা|\bcomilla\b|\bcumilla\b/i, canonical: 'Comilla' },
-  { pattern: /সিলেট|\bsylhet\b/i, canonical: 'Sylhet' },
-  { pattern: /নোয়াখালী|নোয়াখালী|\bnoakhali\b/i, canonical: 'Noakhali' },
+  { pattern: /ঢাকা|ঢাকায়|ঢাকায়|ঢাকার|\bdhaka\b|\bdaka\b/i, canonical: 'Dhaka' },
+  { pattern: /চট্টগ্রাম|চট্রগ্রাম|চিটাগং|চিটাগাং|চাঁটগাঁ|চিটাগংয়ের|\bchattogram\b|\bchittagong\b/i, canonical: 'Chattogram' },
+  { pattern: /কক্সবাজার|কক্স\s*বাজার|কক্স|\bcox'?s\s*bazar\b|\bcoxsbazar\b/i, canonical: "Cox's Bazar" },
+  { pattern: /ফেনী|ফেনি|ফেনীর|\bfeni\b/i, canonical: 'Feni' },
+  { pattern: /কুমিল্লা|কুমিল্লার|\bcomilla\b|\bcumilla\b/i, canonical: 'Comilla' },
+  { pattern: /সিলেট|সিলেটের|\bsylhet\b/i, canonical: 'Sylhet' },
+  { pattern: /নোয়াখালী|নোয়াখালী|নোয়াখালি|\bnoakhali\b/i, canonical: 'Noakhali' },
   { pattern: /রাজশাহী|রাজশাহি|\brajshahi\b/i, canonical: 'Rajshahi' },
   { pattern: /খুলনা|\bkhulna\b/i, canonical: 'Khulna' },
   { pattern: /বরিশাল|\bbarishal\b|\bbarisal\b/i, canonical: 'Barishal' },
@@ -74,7 +86,17 @@ function normalizeDigits(text: string): string {
   const hi = '०१२३४५६७८९';
   return text
     .replace(/[০-৯]/g, (d) => String(bn.indexOf(d)))
-    .replace(/[०-৯]/g, (d) => String(hi.indexOf(d)));
+    .replace(/[०-९]/g, (d) => String(hi.indexOf(d)));
+}
+
+function handleSelfCorrections(text: string): string {
+  // If user says "সরি" or "ভুল বলছি" and repeats a clause, keep context but prioritize corrected tail
+  const markers = /(?:সরি|sorry|ভুল\s*বলছি|আসলে\s*হবে)/i;
+  if (!markers.test(text)) return text;
+  const parts = text.split(markers);
+  const head = parts[0] || '';
+  const tail = parts.slice(1).join(' ').trim();
+  return tail ? `${head} ${tail}` : text;
 }
 
 export function fallbackParseVoiceTranscript(
@@ -82,23 +104,25 @@ export function fallbackParseVoiceTranscript(
   businessDate: string,
   operators: BusOperator[],
   places: string[],
+  hintKind: VoiceEntryKind = 'sale',
 ): ParsedVoiceSale {
   const transcript = rawTranscript.trim();
-  const norm = normalizeDigits(transcript).toLowerCase();
+  const correctedText = handleSelfCorrections(transcript);
+  const norm = normalizeDigits(correctedText).toLowerCase();
 
-  // 1. Operator detection (including common Bengali speech-to-text mishearings)
+  // 1. Operator detection (including common Bengali ASR mishearings)
   let matchedOperator = '';
   const operatorAliases: Array<{ pattern: RegExp; name: string }> = [
     {
-      pattern: /\b(lal\s*sabuj|lalsabuj|lal\s*sabuz)\b|লাল\s*সবুজ|লালসবুজ|লাল\s*সাবুজ|লাল\s*সুবুজ|লাল\s*সাপুজ|लाल\s*सबुज/i,
+      pattern: /\b(lal\s*sabuj|lalsabuj|lal\s*sabuz|lal\s*shobuj)\b|লাল\s*সবুজ|লালসবুজ|লাল\s*সাবুজ|লাল\s*সুবুজ|লাল\s*সাপুজ|लाल\s*सबुज/i,
       name: 'Lal Sabuj',
     },
     {
-      pattern: /\b(ena|enna)\b|এনা|এনার|এনে|অ্যানা|ইনা|হেনা|एना/i,
+      pattern: /\b(ena|enna|hena)\b|এনা|এনার|এনে|অ্যানা|ইনা|হেনা|एना/i,
       name: 'Ena',
     },
     {
-      pattern: /\b(imperial)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|ইম্পিরিয়াল|এম্পেরিয়াল|इम्पीरियल/i,
+      pattern: /\b(imperial|emperial)\b|ইম্পেরিয়াল|ইম্পেরিয়াল|ইম্পিরিয়াল|এম্পেরিয়াল|इम्पीरियल/i,
       name: 'Imperial',
     },
   ];
@@ -111,7 +135,7 @@ export function fallbackParseVoiceTranscript(
   }
   if (!matchedOperator) {
     for (const alias of operatorAliases) {
-      if (alias.pattern.test(transcript)) {
+      if (alias.pattern.test(correctedText)) {
         const customOp = operators.find(
           (o) => o.name.toLowerCase() === alias.name.toLowerCase(),
         );
@@ -138,7 +162,6 @@ export function fallbackParseVoiceTranscript(
     }
   }
   if (!matchedCoach) {
-    // Match "205 সিটিজি" / "205 চিটাগং" -> "205 CTG"
     const ctgMatch = norm.match(/\b(\d{2,4})\s*(?:ctg|সিটিজি|চিটাগং|চট্টগ্রাম)\b/i);
     if (ctgMatch?.[1]) {
       const candidate = `${ctgMatch[1]} CTG`;
@@ -155,7 +178,6 @@ export function fallbackParseVoiceTranscript(
     }
   }
   if (!matchedCoach) {
-    // Check standalone numeric matches against known coaches for selected operator
     const standaloneNums = Array.from(norm.matchAll(/\b(\d{2,4})\b/g)).map((m) => m[1]);
     for (const num of standaloneNums) {
       const foundCoach = candidateCoaches.find((c) => c.split(/\s+/)[0] === num);
@@ -190,7 +212,7 @@ export function fallbackParseVoiceTranscript(
     }
   }
 
-  // 4. Places (preserve order of mention in speech, matching both custom places and Bengali aliases)
+  // 4. Places
   const placeHits: Array<{ index: number; place: string }> = [];
   for (const p of places) {
     const idx = norm.indexOf(p.toLowerCase());
@@ -222,13 +244,14 @@ export function fallbackParseVoiceTranscript(
     }
   }
 
-  // 5. Tickets count
+  // 5. Tickets count (use last match if speaker corrected themselves)
   let tickets = 1;
-  const ticketNumMatch = norm.match(
-    /(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|জন|टिकट)/i,
+  const ticketMatches = Array.from(
+    norm.matchAll(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|জন|टिकट)/gi),
   );
-  if (ticketNumMatch?.[1]) {
-    tickets = Math.max(1, Number(ticketNumMatch[1]));
+  if (ticketMatches.length > 0) {
+    const last = ticketMatches[ticketMatches.length - 1];
+    tickets = Math.max(1, Number(last[1]) || 1);
   } else {
     for (const [word, val] of Object.entries(NUMBER_WORDS)) {
       const re = new RegExp(
@@ -240,16 +263,15 @@ export function fallbackParseVoiceTranscript(
         !new RegExp(`${word}\\s*(?:শ|শো|হাজার|তারিখ)`, 'i').test(norm)
       ) {
         tickets = val;
-        break;
       }
     }
   }
 
-  // 6. Total taka & cash received (handles numeric + spoken Bengali hundreds/thousands)
+  // 6. Total taka & cash received
   let totalTaka = 0;
-  const takaMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|টাকার|टका|रुपये)/i);
-  if (takaMatch?.[1]) {
-    totalTaka = Number(takaMatch[1]);
+  const takaMatches = Array.from(norm.matchAll(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|টাকার|टका|रुपये)/gi));
+  if (takaMatches.length > 0) {
+    totalTaka = Number(takaMatches[takaMatches.length - 1][1]) || 0;
   } else {
     for (const item of SPOKEN_AMOUNTS) {
       if (item.pattern.test(norm)) {
@@ -262,9 +284,9 @@ export function fallbackParseVoiceTranscript(
     const coachDigits = matchedCoach.replace(/\D/g, '');
     const nums = Array.from(norm.matchAll(/\b(\d+)\b/g))
       .map((m) => Number(m[1]))
-      .filter((n) => n >= 100 && String(n) !== coachDigits);
+      .filter((n) => n >= 20 && String(n) !== coachDigits);
     if (nums.length > 0) {
-      totalTaka = Math.max(...nums);
+      totalTaka = nums[nums.length - 1];
     }
   }
 
@@ -285,7 +307,33 @@ export function fallbackParseVoiceTranscript(
     due = Number(dueMatch[1] || dueMatch[2]) || 0;
   }
 
+  // 7. Intent detection: Bikash vs Expense vs Ticket Sale
+  const hasSaleSignals = Boolean(
+    matchedOperator ||
+      matchedCoach ||
+      placeHits.length > 0 ||
+      /(?:ticket|tickets|seat|টিকেট|টিকিট|সিট|কোচ|গাড়ি)/i.test(norm),
+  );
+  const mentionsBikash = /বিকাশ|বিকাশে|বিকাস|bikash|bkash/i.test(norm);
+  const mentionsTaken = /নিলাম|নিয়েছি|নিয়েছি|পেয়েছি|পেয়েছি|জমা\s*দিছে|taken/i.test(norm);
+  const mentionsGiven = /দিলাম|দিয়েছি|দিয়েছি|পাঠালাম|ধার|given/i.test(norm);
+  const mentionsExpense = /খরচ|নাস্তা|চা|পানি|ভাড়া|ভাড়া|বিল|বেতন|কুলি|expense/i.test(norm);
+
+  let entryKind: VoiceEntryKind = hintKind;
+  if (mentionsBikash && !hasSaleSignals) {
+    entryKind = 'bikash';
+  } else if ((mentionsExpense || mentionsGiven || mentionsTaken) && !hasSaleSignals) {
+    entryKind = 'expense';
+  } else if (hasSaleSignals) {
+    entryKind = 'sale';
+  }
+
+  let expenseType: ExpenseEntryType = 'expense';
+  if (mentionsTaken) expenseType = 'taken';
+  else if (mentionsGiven) expenseType = 'given';
+
   return {
+    entryKind,
     transcript,
     operator: matchedOperator || operators[0]?.name || 'Ena',
     coachNumber: matchedCoach,
@@ -296,5 +344,10 @@ export function fallbackParseVoiceTranscript(
     totalTaka,
     cashReceived,
     due,
+    expenseType,
+    personName: '',
+    reason: entryKind === 'expense' ? transcript : '',
+    bikashNote: entryKind === 'bikash' ? transcript : '',
+    amount: totalTaka || due,
   };
 }

@@ -88,6 +88,14 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
   const [savingNew, setSavingNew] = useState(false);
 
+  // Mobile quick-add inline helpers
+  const [addingOp, setAddingOp] = useState(false);
+  const [newOpText, setNewOpText] = useState('');
+  const [addingCoach, setAddingCoach] = useState(false);
+  const [newCoachText, setNewCoachText] = useState('');
+  const [addingPlace, setAddingPlace] = useState<'from' | 'to' | null>(null);
+  const [newPlaceText, setNewPlaceText] = useState('');
+
   const [editingValues, setEditingValues] = useState<
     Record<string, Partial<Record<EditableCol, string>>>
   >({});
@@ -317,14 +325,549 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   );
 
   return (
-    <section className="bg-blue-100 border-2 border-blue-500 rounded-sm overflow-hidden">
-      <div className="px-3 py-2.5 bg-blue-600 text-white border-b border-blue-500 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-white">
+    <section className="bg-blue-100 border-2 border-blue-500 rounded-2xl md:rounded-sm overflow-hidden">
+      <div className="px-3.5 py-3 md:px-3 md:py-2.5 bg-blue-600 text-white border-b border-blue-500 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base md:text-sm font-bold text-white">
           Ticket Sales Sheet
         </h2>
+        <span className="md:hidden text-xs font-semibold font-mono-num text-blue-100">
+          {sales.length} saved
+        </span>
       </div>
 
-      <div className="overflow-x-auto excel-grid-scroll bg-[#F5F9FF]">
+      {/* Mobile Native Card Layout */}
+      <div className="md:hidden p-3 space-y-4 bg-[#F5F9FF]">
+        {/* Add New Ticket Sale Card */}
+        <div className="bg-white border-2 border-blue-400 rounded-2xl p-4 space-y-3.5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-blue-950">
+              + New Ticket Sale
+            </h3>
+            <span className="text-xs font-semibold text-blue-700 font-mono-num">
+              {savingNew ? 'Saving...' : 'Auto time'}
+            </span>
+          </div>
+
+          {/* Operator Tap Buttons */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-bold text-blue-950">Operator</label>
+              <button
+                type="button"
+                onClick={() => setAddingOp((v) => !v)}
+                className="text-xs font-bold text-blue-700 px-2 py-1 rounded-lg hover:bg-blue-50 cursor-pointer"
+              >
+                {addingOp ? 'Cancel' : '+ Add Operator'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {operatorNames.map((op) => {
+                const active = draft.operator.trim().toLowerCase() === op.toLowerCase();
+                return (
+                  <button
+                    key={op}
+                    type="button"
+                    onClick={() => updateDraft((d) => ({ ...d, operator: op, coachNumber: '' }))}
+                    className={`min-h-[44px] px-3.5 py-2 text-sm font-bold rounded-xl border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                        : 'bg-blue-50/70 text-blue-950 border-blue-200 hover:bg-blue-100'
+                    }`}
+                  >
+                    {op}
+                  </button>
+                );
+              })}
+            </div>
+            {addingOp && (
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={newOpText}
+                  onChange={(e) => setNewOpText(e.target.value)}
+                  placeholder="New operator name"
+                  className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const clean = newOpText.trim();
+                    if (!clean) return;
+                    await onAddOperator(clean);
+                    updateDraft((d) => ({ ...d, operator: clean, coachNumber: '' }));
+                    setNewOpText('');
+                    setAddingOp(false);
+                  }}
+                  className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
+                >
+                  Add
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Coach & Travel Date */}
+          <div className="grid grid-cols-1 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-blue-950">Coach Number</label>
+                <button
+                  type="button"
+                  onClick={() => setAddingCoach((v) => !v)}
+                  className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded-lg hover:bg-blue-50 cursor-pointer"
+                >
+                  {addingCoach ? 'Cancel' : '+ Add Coach'}
+                </button>
+              </div>
+              <select
+                value={draft.coachNumber}
+                onChange={(e) => updateDraft((d) => ({ ...d, coachNumber: e.target.value }))}
+                className="w-full min-h-[48px] px-3 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              >
+                <option value="">Select coach (optional)</option>
+                {getCoachesForOperator(draft.operator).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+                {draft.coachNumber &&
+                  !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
+                    <option value={draft.coachNumber}>{draft.coachNumber}</option>
+                  )}
+              </select>
+              {addingCoach && (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={newCoachText}
+                    onChange={(e) => setNewCoachText(e.target.value)}
+                    placeholder="e.g. 205 CTG"
+                    className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const clean = newCoachText.trim();
+                      if (!clean) return;
+                      await onAddCoach(draft.operator, clean);
+                      updateDraft((d) => ({ ...d, coachNumber: clean }));
+                      setNewCoachText('');
+                      setAddingCoach(false);
+                    }}
+                    className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">
+                Travel Date (DD/MM/YYYY)
+              </label>
+              <div className="h-12 border border-blue-300 rounded-xl bg-blue-50/40 overflow-hidden">
+                <ExcelDateCell
+                  mobileLarge
+                  value={draft.travelDate}
+                  ariaLabel="New row travel date"
+                  onChange={(val) => updateDraft((d) => ({ ...d, travelDate: val }))}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* From / To Selectors */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-blue-950">From</label>
+                <button
+                  type="button"
+                  onClick={() => setAddingPlace((p) => (p === 'from' ? null : 'from'))}
+                  className="text-[11px] font-bold text-blue-700 cursor-pointer"
+                >
+                  + Place
+                </button>
+              </div>
+              <select
+                value={draft.fromPlace}
+                onChange={(e) => updateDraft((d) => ({ ...d, fromPlace: e.target.value }))}
+                className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              >
+                <option value="">Select</option>
+                {places.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+                {draft.fromPlace && !places.includes(draft.fromPlace) && (
+                  <option value={draft.fromPlace}>{draft.fromPlace}</option>
+                )}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-blue-950">To</label>
+                <button
+                  type="button"
+                  onClick={() => setAddingPlace((p) => (p === 'to' ? null : 'to'))}
+                  className="text-[11px] font-bold text-blue-700 cursor-pointer"
+                >
+                  + Place
+                </button>
+              </div>
+              <select
+                value={draft.toPlace}
+                onChange={(e) => updateDraft((d) => ({ ...d, toPlace: e.target.value }))}
+                className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              >
+                <option value="">Select</option>
+                {places.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+                {draft.toPlace && !places.includes(draft.toPlace) && (
+                  <option value={draft.toPlace}>{draft.toPlace}</option>
+                )}
+              </select>
+            </div>
+          </div>
+
+          {addingPlace && (
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newPlaceText}
+                onChange={(e) => setNewPlaceText(e.target.value)}
+                placeholder={`New ${addingPlace === 'from' ? 'From' : 'To'} place`}
+                className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const clean = newPlaceText.trim();
+                  if (!clean) return;
+                  await onAddPlace(clean);
+                  updateDraft((d) =>
+                    addingPlace === 'from'
+                      ? { ...d, fromPlace: clean }
+                      : { ...d, toPlace: clean },
+                  );
+                  setNewPlaceText('');
+                  setAddingPlace(null);
+                }}
+                className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          )}
+
+          {/* 2x2 Large Numeric Keypad Inputs */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">
+                Tickets
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                placeholder="0"
+                value={draft.tickets}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => updateDraft((d) => ({ ...d, tickets: e.target.value }))}
+                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">
+                Total Taka (৳)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                placeholder="0"
+                value={draft.totalTaka}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => updateDraft((d) => ({ ...d, totalTaka: e.target.value }))}
+                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">
+                Cash Received (৳)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                placeholder="0"
+                value={draft.cashReceived}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => updateDraft((d) => ({ ...d, cashReceived: e.target.value }))}
+                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">
+                Due (Manual)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={draft.due}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => updateDraft((d) => ({ ...d, due: e.target.value }))}
+                className={`w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600 ${
+                  Number(draft.due) > 0 ? 'text-red-700' : 'text-slate-950'
+                }`}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-1 text-sm font-mono-num text-blue-950">
+            <span className="font-sans text-xs font-bold text-slate-700">Auto Commission</span>
+            <strong className="text-base text-emerald-800">৳{formatTaka(draftCommission)}</strong>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void commitDraftRow()}
+            disabled={savingNew}
+            className="w-full min-h-[52px] px-4 py-3 text-base font-bold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl cursor-pointer disabled:opacity-60 shadow-sm"
+          >
+            {savingNew ? 'Saving...' : 'Save Ticket Sale'}
+          </button>
+        </div>
+
+        {/* Saved Ticket Sale Cards */}
+        {sales.map((row, idx) => {
+          const rowOp = getRowFieldVal(row, 'operator');
+          const rowCoach = getRowFieldVal(row, 'coachNumber');
+          const rowCoaches = getCoachesForOperator(rowOp);
+          const rowFrom = getRowFieldVal(row, 'fromPlace');
+          const rowTo = getRowFieldVal(row, 'toPlace');
+          const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
+          const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
+          const liveCommission = calculateRowCommission(
+            liveTickets,
+            rowOp,
+            rowCoach,
+            operators,
+            overrides,
+          );
+
+          return (
+            <div
+              key={row.id}
+              className="bg-white border border-blue-300 rounded-2xl p-4 space-y-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 text-xs font-bold font-mono-num bg-blue-100 text-blue-950 rounded-lg">
+                    #{idx + 1}
+                  </span>
+                  <span className="text-sm font-medium font-mono-num text-slate-700">
+                    {formatEntryTimeDisplay(row.entryDate)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onDeleteSale(row.id)}
+                  title="Delete row"
+                  aria-label="Delete row"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-xl cursor-pointer"
+                >
+                  <Trash2 className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Operator</label>
+                  <select
+                    value={rowOp}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'operator', e.target.value);
+                      void commitExistingCell(row, 'operator', e.target.value);
+                    }}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base font-semibold text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  >
+                    {operatorNames.map((op) => (
+                      <option key={op} value={op}>
+                        {op}
+                      </option>
+                    ))}
+                    {rowOp && !operatorNames.includes(rowOp) && (
+                      <option value={rowOp}>{rowOp}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Coach</label>
+                  <select
+                    value={rowCoach}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'coachNumber', e.target.value);
+                      void commitExistingCell(row, 'coachNumber', e.target.value);
+                    }}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  >
+                    <option value="">None</option>
+                    {rowCoaches.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                    {rowCoach && !rowCoaches.includes(rowCoach) && (
+                      <option value={rowCoach}>{rowCoach}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Travel Date</label>
+                <div className="h-12 border border-blue-200 rounded-xl bg-blue-50/30 overflow-hidden">
+                  <ExcelDateCell
+                    mobileLarge
+                    value={getRowFieldVal(row, 'travelDate')}
+                    ariaLabel="Travel date"
+                    onChange={(val) => {
+                      setRowFieldDraft(row.id, 'travelDate', val);
+                      void commitExistingCell(row, 'travelDate', val);
+                    }}
+                    onBlurCommit={(val) => void commitExistingCell(row, 'travelDate', val)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">From</label>
+                  <select
+                    value={rowFrom}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'fromPlace', e.target.value);
+                      void commitExistingCell(row, 'fromPlace', e.target.value);
+                    }}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  >
+                    <option value="">Select</option>
+                    {places.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                    {rowFrom && !places.includes(rowFrom) && (
+                      <option value={rowFrom}>{rowFrom}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">To</label>
+                  <select
+                    value={rowTo}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'toPlace', e.target.value);
+                      void commitExistingCell(row, 'toPlace', e.target.value);
+                    }}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  >
+                    <option value="">Select</option>
+                    {places.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                    {rowTo && !places.includes(rowTo) && (
+                      <option value={rowTo}>{rowTo}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tickets</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    value={getRowFieldVal(row, 'tickets')}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setRowFieldDraft(row.id, 'tickets', e.target.value)}
+                    onBlur={() => void commitExistingCell(row, 'tickets')}
+                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Total Taka (৳)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    value={getRowFieldVal(row, 'totalTaka')}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setRowFieldDraft(row.id, 'totalTaka', e.target.value)}
+                    onBlur={() => void commitExistingCell(row, 'totalTaka')}
+                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Cash Received (৳)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    value={getRowFieldVal(row, 'cashReceived')}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setRowFieldDraft(row.id, 'cashReceived', e.target.value)}
+                    onBlur={() => void commitExistingCell(row, 'cashReceived')}
+                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Due (Manual)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={getRowFieldVal(row, 'due')}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setRowFieldDraft(row.id, 'due', e.target.value)}
+                    onBlur={() => void commitExistingCell(row, 'due')}
+                    className={`w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600 ${
+                      liveDueNum > 0 ? 'text-red-700' : 'text-slate-950'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-blue-100 text-sm font-mono-num">
+                <span className="font-sans text-xs font-bold text-slate-700">Commission</span>
+                <strong className="text-emerald-800">৳{formatTaka(liveCommission)}</strong>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop Excel Table Layout (Preserved) */}
+      <div className="hidden md:block overflow-x-auto excel-grid-scroll bg-[#F5F9FF]">
         <table className="w-full border-collapse text-left min-w-[1160px]">
           <thead>
             <tr className="bg-blue-200 border-b border-blue-400 text-[13px] font-semibold text-blue-950">
