@@ -65,9 +65,6 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
     .filter((e) => e.entryType === 'taken')
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
-  // Cash in hand = cash received from today's sales minus today's expenses (+ money taken from person if recorded)
-  // Does NOT include due amounts or opening cash.
-  const cashInHand = totalCashReceived - totalExpensesOut + totalTakenIn;
   const totalInCashBox = totalSales - totalDue - totalExpensesOut;
 
   return (
@@ -83,28 +80,23 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
 
       {/* Mobile Native Summary Cards */}
       <div className="md:hidden p-3 space-y-3.5 bg-emerald-50">
-        {/* Hero Cash in Hand Card */}
+        {/* Hero Total in Cash Box Card */}
         <div className="bg-green-300 border-2 border-green-600 rounded-2xl p-4 text-green-950 shadow-sm">
           <div className="text-xs font-extrabold uppercase tracking-wide">
-            Cash in Hand Right Now
+            Total in Cash Box
           </div>
-          <div className="text-3xl font-extrabold font-mono-num mt-1">
-            ৳{formatTaka(cashInHand)}
-          </div>
-          <div className="text-xs text-green-900 mt-1 font-medium">
-            Sales cash minus expenses (no due, no opening cash)
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-3xl font-extrabold font-mono-num">
+              ৳{formatTaka(totalInCashBox)}
+            </span>
+            <span className="text-xs font-semibold font-mono-num text-red-700">
+              + ৳{formatTaka(openingCash)}
+            </span>
           </div>
         </div>
 
         {/* 2x2 Key Metrics */}
         <div className="grid grid-cols-2 gap-2.5">
-          <div className="bg-white border border-emerald-300 rounded-2xl p-3.5">
-            <div className="text-xs font-semibold text-emerald-950">Cash Received</div>
-            <div className="text-lg font-extrabold font-mono-num text-slate-950 mt-0.5">
-              ৳{formatTaka(totalCashReceived)}
-            </div>
-          </div>
-
           <div className="bg-white border border-emerald-300 rounded-2xl p-3.5">
             <div className="text-xs font-semibold text-emerald-950">Expenses (Out)</div>
             <div className="text-lg font-extrabold font-mono-num text-red-700 mt-0.5">
