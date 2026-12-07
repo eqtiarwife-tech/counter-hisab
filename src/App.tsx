@@ -718,7 +718,7 @@ export default function App() {
                   operators={operators}
                   routeFares={settings.routeFares}
                   onAddSale={async (sale) => {
-                    await addSaleRow(user.uid, sale);
+                    return addSaleRow(user.uid, sale);
                   }}
                   onUpdateSale={async (id, patch) => {
                     await updateSaleRow(user.uid, id, patch);
@@ -788,7 +788,7 @@ export default function App() {
                 operators={operators}
                 routeFares={settings.routeFares}
                 onAddSale={async (sale) => {
-                  await addSaleRow(user.uid, sale);
+                  return addSaleRow(user.uid, sale);
                 }}
                 onUpdateSale={async (id, patch) => {
                   await updateSaleRow(user.uid, id, patch);

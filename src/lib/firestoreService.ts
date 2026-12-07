@@ -487,10 +487,10 @@ export function subscribeMonthlyData(
 export async function addSaleRow(
   uid: string,
   sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
-): Promise<void> {
+): Promise<string> {
   const path = `workspaces/${WORKSPACE_ID}/sales`;
   try {
-    await addDoc(collection(db, path), {
+    const saleRef = await addDoc(collection(db, path), {
       workspaceId: WORKSPACE_ID,
       updatedBy: uid,
       businessDate: sale.businessDate,
@@ -511,6 +511,7 @@ export async function addSaleRow(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    return saleRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }

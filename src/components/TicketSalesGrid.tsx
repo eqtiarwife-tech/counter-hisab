@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
 import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
@@ -17,7 +17,7 @@ interface TicketSalesGridProps {
   routeFares: RouteFares;
   onAddSale: (
     sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
-  ) => Promise<void>;
+  ) => Promise<string>;
   onUpdateSale: (
     saleId: string,
     patch: Partial<Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>>,
@@ -38,7 +38,7 @@ interface DraftRow {
 }
 
 const calculateDue = (totalTaka: number, cashReceived: number): number =>
-  totalTaka - cashReceived;
+  Math.max(0, totalTaka - cashReceived);
 
 const EDITABLE_COLS = [
   'operator',
@@ -82,10 +82,21 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const updateDraft = (updater: (prev: DraftRow) => DraftRow) => {
     const next = updater(draftRef.current);
     draftRef.current = next;
+    draftDirtyRef.current = true;
+    setDraftSaveError('');
     setDraft(next);
   };
 
   const [savingNew, setSavingNew] = useState(false);
+  const [draftSaveError, setDraftSaveError] = useState('');
+  const [rowSaveError, setRowSaveError] = useState('');
+  const draftDirtyRef = useRef(false);
+  const draftSaleIdRef = useRef<string | null>(null);
+  const [draftSaleId, setDraftSaleId] = useState<string | null>(null);
+  const draftEntryDateRef = useRef('');
+  const draftSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const rowSaveQueuesRef = useRef<Record<string, Promise<void>>>({});
 
   // Mobile quick-add inline helpers
   const [addingOp, setAddingOp] = useState(false);
@@ -124,6 +135,17 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   };
 
   const operatorNames = operators.map((o) => o.name);
+  const visibleSales = sales.filter((row) => row.id !== draftSaleId);
+
+  const queueExistingRowSave = (
+    rowId: string,
+    patch: Partial<Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>>,
+  ): Promise<void> => {
+    const previous = rowSaveQueuesRef.current[rowId] ?? Promise.resolve();
+    const save = previous.catch(() => undefined).then(() => onUpdateSale(rowId, patch));
+    rowSaveQueuesRef.current[rowId] = save;
+    return save;
+  };
 
   const getFarePerTicket = (
     opName: string,
@@ -190,13 +212,57 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     }));
   };
 
-  const getRowFare = (row: TicketSale): number | undefined => {
-    const pendingFare = editingValues[row.id]?.farePerTicket;
-    if (pendingFare !== undefined) {
-      return pendingFare === '' ? undefined : Number(pendingFare);
-    }
-    return row.farePerTicket ?? undefined;
+  const queueDraftSave = (snapshot: DraftRow): Promise<void> => {
+    const save = draftSaveChainRef.current.catch(() => undefined).then(async () => {
+      const tickets = Math.max(0, Number(snapshot.tickets) || 0);
+      const totalTaka = Math.max(0, Number(snapshot.totalTaka) || 0);
+      const cashReceived = Math.max(0, Number(snapshot.cashReceived) || 0);
+      const sale = {
+        businessDate,
+        entryDate: draftEntryDateRef.current || formatEntryTimestamp(new Date()),
+        operator: snapshot.operator.trim() || defaultOperator,
+        coachNumber: snapshot.coachNumber.trim(),
+        travelDate: snapshot.travelDate || businessDate,
+        fromPlace: '',
+        toPlace: snapshot.toPlace.trim(),
+        tickets,
+        totalTaka,
+        cashReceived,
+        due: calculateDue(totalTaka, cashReceived),
+        commission: calculateRowCommission(tickets, snapshot.operator, operators),
+        farePerTicket: snapshot.farePerTicket === ''
+          ? null
+          : Math.max(0, Number(snapshot.farePerTicket) || 0),
+      };
+
+      if (draftSaleIdRef.current) {
+        await onUpdateSale(draftSaleIdRef.current, sale);
+      } else {
+        draftEntryDateRef.current = sale.entryDate;
+        const saleId = await onAddSale(sale);
+        draftSaleIdRef.current = saleId;
+        setDraftSaleId(saleId);
+      }
+      setDraftSaveError('');
+    });
+    draftSaveChainRef.current = save;
+    void save.catch((error: unknown) => {
+      setDraftSaveError(error instanceof Error ? error.message : 'Could not save this ticket row.');
+    });
+    return save;
   };
+
+  useEffect(() => {
+    if (!draftDirtyRef.current) return;
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+    }
+    const snapshot = draft;
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      draftSaveTimerRef.current = null;
+      void queueDraftSave(snapshot).catch(() => undefined);
+    }, 200);
+  }, [draft]);
 
   const commitDraftRow = async () => {
     if (savingNew) return;
@@ -218,35 +284,25 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       return;
     }
 
-    const commissionNum = calculateRowCommission(
-      ticketsNum,
-      d.operator,
-      operators,
-    );
-
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    draftDirtyRef.current = false;
     setSavingNew(true);
     try {
-      await onAddSale({
-        businessDate,
-        entryDate: formatEntryTimestamp(new Date()),
-        operator: d.operator.trim(),
-        coachNumber: d.coachNumber.trim(),
-        travelDate: d.travelDate || businessDate,
-        fromPlace: '',
-        toPlace: d.toPlace.trim(),
-        tickets: ticketsNum,
-        totalTaka: totalNum,
-        cashReceived: cashNum,
-        due: dueNum,
-        commission: commissionNum,
-        ...(d.farePerTicket !== ''
-          ? { farePerTicket: Math.max(0, Number(d.farePerTicket) || 0) }
-          : {}),
-      });
+      await queueDraftSave(d);
       const reset = makeEmptyDraft(d.operator || defaultOperator);
       draftRef.current = reset;
+      draftSaleIdRef.current = null;
+      setDraftSaleId(null);
+      draftEntryDateRef.current = '';
+      setDraftSaveError('');
       setDraft(reset);
       requestAnimationFrame(() => focusCell('new', 'operator'));
+    } catch (error) {
+      setDraftSaveError(error instanceof Error ? error.message : 'Could not save this ticket row.');
+      draftDirtyRef.current = true;
     } finally {
       setSavingNew(false);
     }
@@ -345,14 +401,25 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     setEditingValues(nextAll);
   };
 
+  const clearCommittedRowDraft = (rowId: string, committed: RowEditState) => {
+    const current = editingRef.current[rowId];
+    if (!current) return;
+    const remaining = { ...current };
+    for (const [key, value] of Object.entries(committed)) {
+      if (remaining[key as keyof RowEditState] === value) {
+        delete remaining[key as keyof RowEditState];
+      }
+    }
+    const nextAll = { ...editingRef.current };
+    if (Object.keys(remaining).length === 0) delete nextAll[rowId];
+    else nextAll[rowId] = remaining;
+    editingRef.current = nextAll;
+    setEditingValues(nextAll);
+  };
+
   const commitExistingCell = async (row: TicketSale, col: EditableCol, directValue?: string) => {
     const rawVal = directValue !== undefined ? directValue : getRowFieldValSync(row, col);
-    const pending = editingRef.current[row.id];
-    clearRowFieldDraft(row.id, col);
-    if (col === 'tickets' || col === 'toPlace') {
-      clearRowFieldDraft(row.id, 'totalTaka');
-      clearRowFieldDraft(row.id, 'farePerTicket');
-    }
+    const pending = editingRef.current[row.id] ?? {};
 
     const nextOperator = col === 'operator' ? rawVal.trim() : row.operator;
     const operatorChanged = nextOperator !== row.operator;
@@ -363,12 +430,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         : pending?.coachNumber ?? row.coachNumber;
     const coachChanged = nextCoach !== row.coachNumber;
     const routeChanged = operatorChanged || coachChanged;
-    if (routeChanged) {
-      clearRowFieldDraft(row.id, 'coachNumber');
-      clearRowFieldDraft(row.id, 'toPlace');
-      clearRowFieldDraft(row.id, 'totalTaka');
-      clearRowFieldDraft(row.id, 'farePerTicket');
-    }
     const nextTravelDate = col === 'travelDate' ? (rawVal || row.travelDate) : row.travelDate;
     const nextTo = col === 'toPlace'
       ? rawVal.trim()
@@ -418,7 +479,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       patch.due = nextDue;
     }
 
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0) {
+      clearCommittedRowDraft(row.id, pending);
+      return;
+    }
 
     patch.commission = calculateRowCommission(
       nextTickets,
@@ -426,7 +490,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       operators,
     );
 
-    await onUpdateSale(row.id, patch);
+    try {
+      await queueExistingRowSave(row.id, patch);
+      clearCommittedRowDraft(row.id, pending);
+      setRowSaveError('');
+    } catch (error) {
+      setRowSaveError(error instanceof Error ? error.message : 'Could not save this ticket row.');
+    }
   };
 
   // Save all pending edits in an existing row immediately on Enter, then move to new row
@@ -477,7 +547,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           nextOperator,
           operators,
         );
-        await onUpdateSale(row.id, patch);
+        await queueExistingRowSave(row.id, patch);
       }
     }
     requestAnimationFrame(() => focusCell('new', 'operator'));
@@ -503,6 +573,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           {sales.length} saved
         </span>
       </div>
+      {(rowSaveError || draftSaveError) && (
+        <p role="alert" className="px-3 py-2 text-xs text-red-700 bg-red-50">
+          {rowSaveError || draftSaveError}
+        </p>
+      )}
 
       {/* Mobile Native Card Layout */}
       <div className="md:hidden p-3 space-y-4 bg-[#F5F9FF]">
@@ -651,18 +726,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 value={draft.tickets}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => updateDraftInput('tickets', e.target.value)}
-                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                className="no-number-spinner w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-blue-950 mb-1">
                 Total Taka (৳)
-                {draft.farePerTicket !== '' && (
-                  <span className="ml-1 font-normal text-slate-500">
-                    Fare: ৳{formatTaka(Number(draft.farePerTicket))}/ticket
-                  </span>
-                )}
               </label>
               <input
                 type="number"
@@ -672,7 +742,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 value={draft.totalTaka}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => updateDraft((d) => ({ ...d, totalTaka: e.target.value }))}
-                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                className="no-number-spinner w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
               />
             </div>
 
@@ -688,7 +758,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 value={draft.cashReceived}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => updateDraft((d) => ({ ...d, cashReceived: e.target.value }))}
-                className="w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                className="no-number-spinner w-full min-h-[50px] px-3 py-2 text-lg font-bold font-mono-num text-right text-slate-950 placeholder:text-slate-500 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
               />
             </div>
 
@@ -725,12 +795,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         </div>
 
         {/* Saved Ticket Sale Cards */}
-        {sales.map((row, idx) => {
+        {visibleSales.map((row, idx) => {
           const rowOp = getRowFieldVal(row, 'operator');
           const rowCoach = getRowFieldVal(row, 'coachNumber');
           const rowCoaches = getCoachesForOperator(rowOp);
           const rowTo = getRowFieldVal(row, 'toPlace');
-          const liveFare = getRowFare(row);
           const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
           const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
           const liveCommission = calculateRowCommission(
@@ -849,7 +918,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     <input
                       type="text"
                       value={rowTo}
-                      onChange={(e) => setRowFieldDraft(row.id, 'toPlace', e.target.value)}
+                      onChange={(e) => {
+                        setRowFieldDraft(row.id, 'toPlace', e.target.value);
+                        void commitExistingCell(row, 'toPlace', e.target.value);
+                      }}
                       onBlur={() => void commitExistingCell(row, 'toPlace')}
                       placeholder="Type destination"
                       className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
@@ -867,20 +939,18 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     min={0}
                     value={getRowFieldVal(row, 'tickets')}
                     onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => setRowFieldDraft(row.id, 'tickets', e.target.value)}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'tickets', e.target.value);
+                      void commitExistingCell(row, 'tickets', e.target.value);
+                    }}
                     onBlur={() => void commitExistingCell(row, 'tickets')}
-                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                    className="no-number-spinner w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Total Taka (৳)
-                    {liveFare !== undefined && (
-                      <span className="ml-1 font-normal text-slate-500">
-                        Fare: ৳{formatTaka(liveFare)}/ticket
-                      </span>
-                    )}
                   </label>
                   <input
                     type="number"
@@ -888,9 +958,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     min={0}
                     value={getRowFieldVal(row, 'totalTaka')}
                     onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => setRowFieldDraft(row.id, 'totalTaka', e.target.value)}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'totalTaka', e.target.value);
+                      void commitExistingCell(row, 'totalTaka', e.target.value);
+                    }}
                     onBlur={() => void commitExistingCell(row, 'totalTaka')}
-                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                    className="no-number-spinner w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
                   />
                 </div>
 
@@ -902,9 +975,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     min={0}
                     value={getRowFieldVal(row, 'cashReceived')}
                     onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => setRowFieldDraft(row.id, 'cashReceived', e.target.value)}
+                    onChange={(e) => {
+                      setRowFieldDraft(row.id, 'cashReceived', e.target.value);
+                      void commitExistingCell(row, 'cashReceived', e.target.value);
+                    }}
                     onBlur={() => void commitExistingCell(row, 'cashReceived')}
-                    className="w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                    className="no-number-spinner w-full min-h-[48px] px-3 py-1.5 text-base font-bold font-mono-num text-right text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
                   />
                 </div>
 
@@ -953,13 +1029,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
             </tr>
           </thead>
           <tbody>
-            {sales.map((row, idx) => {
+            {visibleSales.map((row, idx) => {
               const rowCoaches = getCoachesForOperator(
                 getRowFieldVal(row, 'operator'),
               );
               const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
               const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
-              const liveFare = getRowFare(row);
               const liveCommission = calculateRowCommission(
                 liveTickets,
                 getRowFieldVal(row, 'operator'),
@@ -1074,7 +1149,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                         type="text"
                         value={getRowFieldVal(row, 'toPlace')}
                         aria-label="To place"
-                        onChange={(e) => setRowFieldDraft(row.id, 'toPlace', e.target.value)}
+                        onChange={(e) => {
+                          setRowFieldDraft(row.id, 'toPlace', e.target.value);
+                          void commitExistingCell(row, 'toPlace', e.target.value);
+                        }}
                         onBlur={() => void commitExistingCell(row, 'toPlace')}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -1095,7 +1173,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       value={getRowFieldVal(row, 'tickets')}
                       aria-label="Tickets"
                       onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => setRowFieldDraft(row.id, 'tickets', e.target.value)}
+                      onChange={(e) => {
+                        setRowFieldDraft(row.id, 'tickets', e.target.value);
+                        void commitExistingCell(row, 'tickets', e.target.value);
+                      }}
                       onBlur={() => void commitExistingCell(row, 'tickets')}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
@@ -1103,7 +1184,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
@@ -1116,7 +1197,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                         value={getRowFieldVal(row, 'totalTaka')}
                         aria-label="Total taka"
                         onFocus={(e) => e.currentTarget.select()}
-                        onChange={(e) => setRowFieldDraft(row.id, 'totalTaka', e.target.value)}
+                        onChange={(e) => {
+                          setRowFieldDraft(row.id, 'totalTaka', e.target.value);
+                          void commitExistingCell(row, 'totalTaka', e.target.value);
+                        }}
                         onBlur={() => void commitExistingCell(row, 'totalTaka')}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -1124,13 +1208,8 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                        className="no-number-spinner w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                       />
-                      {liveFare !== undefined && (
-                        <div className="text-[10px] text-slate-500 text-right whitespace-nowrap">
-                          ৳{formatTaka(liveFare)}/ticket
-                        </div>
-                      )}
                     </div>
                   </td>
 
@@ -1142,7 +1221,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       value={getRowFieldVal(row, 'cashReceived')}
                       aria-label="Cash received"
                       onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => setRowFieldDraft(row.id, 'cashReceived', e.target.value)}
+                      onChange={(e) => {
+                        setRowFieldDraft(row.id, 'cashReceived', e.target.value);
+                        void commitExistingCell(row, 'cashReceived', e.target.value);
+                      }}
                       onBlur={() => void commitExistingCell(row, 'cashReceived')}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
@@ -1150,7 +1232,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
@@ -1307,7 +1389,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 
@@ -1328,13 +1410,8 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                         void commitDraftRow();
                       }
                     }}
-                    className="w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                    className="no-number-spinner w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                   />
-                  {draft.farePerTicket !== '' && (
-                    <div className="text-[10px] text-slate-500 text-right whitespace-nowrap">
-                      ৳{formatTaka(Number(draft.farePerTicket))}/ticket
-                    </div>
-                  )}
                 </div>
               </td>
 
@@ -1354,7 +1431,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       void commitDraftRow();
                     }
                   }}
-                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 

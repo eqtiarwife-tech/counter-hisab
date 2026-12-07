@@ -94,7 +94,7 @@ service cloud.firestore {
       return data.keys().hasAll([
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
           'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
-          'farePerTicket', 'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+          'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
@@ -200,15 +200,14 @@ service cloud.firestore {
 
     // Shared Workspace Settings
     match /workspaces/{workspaceId}/settings/{settingId} {
-      allow get: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main' && isSignedIn();
-      allow list: if false;
+      allow read: if isValidWorkspace(workspaceId) && settingId == 'main' && isSignedIn();
       allow create: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
         && isSignedIn() && isValidSettings(incoming(), workspaceId);
       allow update: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
         && isSignedIn() && isValidSettings(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
         && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidWorkspace(workspaceId) && settingId == 'main' && isSignedIn();
     }
 
     // Bus Operators

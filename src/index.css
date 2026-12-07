@@ -14,6 +14,17 @@ textarea {
   font-family: inherit;
 }
 
+.no-number-spinner {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.no-number-spinner::-webkit-inner-spin-button,
+.no-number-spinner::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 .font-mono-num {
   font-family: 'Plus Jakarta Sans', Arial, Helvetica, sans-serif;
   font-variant-numeric: tabular-nums;
