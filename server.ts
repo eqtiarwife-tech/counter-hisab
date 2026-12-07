@@ -184,7 +184,7 @@ CRITICAL RULES (Context Guessing & Auto-Correction):
    - "expense": counter expense ("খরচ", "চা", "নাস্তা", "বিল", "ভাড়া", "পানি", "কুলি") OR money given to person ("দিলাম", "ধার") OR money taken from person ("নিলাম", "পেলাম", "জমা") when NOT selling a ticket.
    - "bikash": money owed to Bikash ("বিকাশ", "বিকাশে", "বিকাশে পাবে", "বিকাশ বাকি") when NOT selling a ticket.
 5. For "sale":
-   - Match phonetic operator names to Known operators ("এনা"/"হেনা"/"ইনা"/"অ্যানা"/"আনা" -> "Ena", "লাল সবুজ"/"সাবুজ"/"সবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল"/"এম্পেরিয়াল"/"ইম্পি" -> "Imperial"). If a route/coach/ticket sale is mentioned without a clear operator, pick the closest or first Known operator.
+   - Match phonetic operator names to Known operators ("এনা"/"হেনা"/"ইনা"/"অ্যানা"/"আনা" -> "Ena", "লাল সবুজ"/"সাবুজ"/"সবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল"/"এম্পেরিয়াল"/"ইম্পি" -> "Imperial"). If the operator is unclear, ask which operator rather than choosing one.
    - Match coach numbers ("২০৫ সিটিজি"/"দুইশো পাঁচ চিটাগং" -> "205 CTG", "৭৯২" -> "792").
    - Parse travelDate into YYYY-MM-DD relative to ${businessDate} ("আজ"=today, "কাল"/"আগামীকাল"=+1 day, "পরশু"=+2 days, "১৫ তারিখ"=15th). Default to ${businessDate}.
    - Normalize places into Known places ("ঢাকা"->"Dhaka", "চট্টগ্রাম"/"চিটাগং"/"চাটগা"->"Chattogram", "কক্সবাজার"/"কক্স"->"Cox's Bazar", "ফেনী"->"Feni", "কুমিল্লা"->"Comilla", "সিলেট"->"Sylhet", "নোয়াখালী"->"Noakhali").
@@ -395,11 +395,12 @@ LIVE COUNTER CONTEXT (Business Date: ${bizDate}):
 
 CONVERSATION & ACTION RULES:
 1. GREETING: At the very start of the conversation, greet warmly in Bengali right away: "বস, কীভাবে সাহায্য করতে পারি?" (or very close).
-2. SPEECH CORRECTION & SMART REASONING: The Boss may speak fast in Bengali with regional accent, counter noise, or network glitches. Always infer the most likely bus operator (e.g., "এনা/হেনা/ইনা" -> "Ena", "লাল সবুজ/সবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল/ইম্পি" -> "Imperial"), coach number (e.g., "২০৫ চিটাগং" -> "205 CTG", "৭৯২" -> "792"), route/places ("ঢাকা" -> "Dhaka", "ফেনী" -> "Feni", "চট্টগ্রাম/চিটাগং" -> "Chattogram", "কক্সবাজার/কক্স" -> "Cox's Bazar", "কুমিল্লা" -> "Comilla", "সিলেট" -> "Sylhet", "নোয়াখালী" -> "Noakhali"), travel date relative to ${bizDate} ("আজ"=today, "কাল/আগামীকাল"=+1 day, "পরশু"=+2 days, "১৫ তারিখ"=15th), and Bengali numbers ("সাড়ে পাঁচশো"=550, "বারোশো"=1200, "দেড় হাজার"=1500).
+2. SPEECH CORRECTION & SMART REASONING: The Boss may speak fast in Bengali with regional accent, counter noise, or network glitches. Correct clear phonetic/ASR errors using known context: operator names (e.g., "এনা/হেনা/ইনা" -> "Ena", "লাল সবুজ/সবুজ" -> "Lal Sabuj", "ইম্পেরিয়াল/ইম্পি" -> "Imperial"), coach numbers (e.g., "২০৫ চিটাগং" -> "205 CTG", "৭৯২" -> "792"), routes/places ("ঢাকা" -> "Dhaka", "ফেনী" -> "Feni", "চট্টগ্রাম/চিটাগং" -> "Chattogram", "কক্সবাজার/কক্স" -> "Cox's Bazar", "কুমিল্লা" -> "Comilla", "সিলেট" -> "Sylhet", "নোয়াখালী" -> "Noakhali"), travel dates relative to ${bizDate} ("আজ"=today, "কাল/আগামীকাল"=+1 day, "পরশু"=+2 days, "১৫ তারিখ"=15th), and Bengali numbers ("সাড়ে পাঁচশো"=550, "বারোশো"=1200, "দেড় হাজার"=1500). Do not guess a material number, operator, or coach when more than one interpretation is plausible; repeat what you understood in Bengali and ask Boss to confirm.
 3. PREVIEW LIVE FIELDS: As soon as you understand entry fields (even partially), call "preview_draft_fields" so Boss sees them live on the card.
 4. MISSING INFO OR UNCLEAR SPEECH — ASK BEFORE SAVING:
    - Never save an incomplete entry! If key details are missing (for Ticket Sale: fare/amount or coach number; for Expense: amount or reason; for Bikash: amount), ask a brief, clear follow-up question in Bengali (e.g., "বস, কোচ নাম্বার আর ভাড়া কত টাকা হবে?" or "বস, কত টাকা খরচ হয়েছে?").
-   - If the speech was muffled/unclear and you are unsure whether you heard a number, coach, or operator right, repeat what you understood in Bengali and ask to confirm before calling a save tool (e.g., "বস, আমি বুঝলাম এনা ৭৯২ কোচে ১টা টিকিট আজকের তারিখে ৬০০ টাকা — এটা কি কনফার্ম করে সেভ করবো?").
+   - For a ticket sale, coach number and fare are required; for an expense, amount and reason are required (and person name for given/taken ledger entries); for Bikash, amount is required. Ask a short Bengali follow-up for any missing required detail and do not call a save tool until it is provided.
+   - If the speech was muffled/unclear and you are unsure whether you heard a number, coach, or operator right, repeat what you understood in Bengali and ask to confirm before calling a save tool (e.g., "বস, আমি বুঝলাম এনা ৭৯২ কোচে ১টা টিকিট আজকের তারিখে ৬০০ টাকা — এটা কি ঠিক বুঝেছি?").
    - Once Boss confirms (e.g., "হ্যাঁ / ঠিক আছে / কনফার্ম / সেভ করো") OR gave complete clear details without ambiguity, immediately call the right save tool ("save_ticket_sale", "save_expense_entry", or "save_bikash_entry").
 5. ACCOUNTING ACCURACY RULES:
    - NEVER auto-calculate due = totalTaka - cashReceived. Due MUST default to 0 unless Boss explicitly mentions due ("বাকি ... টাকা").
@@ -455,7 +456,7 @@ const liveAssistantTools: FunctionDeclaration[] = [
         cashReceived: { type: Type.NUMBER, description: 'Cash received in Taka' },
         due: { type: Type.NUMBER, description: 'Explicit due amount only, default 0' },
       },
-      required: ['operator', 'tickets', 'totalTaka'],
+      required: ['operator', 'coachNumber', 'tickets', 'totalTaka'],
     },
   },
   {

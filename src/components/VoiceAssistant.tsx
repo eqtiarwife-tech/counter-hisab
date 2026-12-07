@@ -567,7 +567,11 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       }
 
       if (name === 'save_ticket_sale') {
-        const operator = String(args.operator || cfg.operators[0]?.name || 'Ena').trim();
+        const requestedOperator = String(args.operator || '').trim();
+        const knownOperator = cfg.operators.find(
+          (item) => item.name.trim().toLowerCase() === requestedOperator.toLowerCase(),
+        );
+        const operator = knownOperator?.name || '';
         const coachNumber = String(args.coachNumber || '').trim();
         const travelDate =
           typeof args.travelDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.travelDate)
@@ -583,7 +587,23 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             ? Number(args.cashReceived)
             : totalTaka;
 
-        if (totalTaka <= 0 && due <= 0) {
+        if (!operator) {
+          sendToolReply({
+            ok: false,
+            error: `Unknown or missing operator. Ask Boss in Bengali to choose one of: ${cfg.operators.map((item) => item.name).join(', ') || 'the configured operators'}.`,
+          });
+          return;
+        }
+
+        if (!coachNumber) {
+          sendToolReply({
+            ok: false,
+            error: 'Missing coach number. Ask Boss in Bengali which coach number to use before saving.',
+          });
+          return;
+        }
+
+        if (totalTaka <= 0) {
           sendToolReply({
             ok: false,
             error: 'Missing fare amount. Ask Boss in Bengali for the ticket fare before saving.',
@@ -657,6 +677,15 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           sendToolReply({
             ok: false,
             error: 'Missing expense amount. Ask Boss in Bengali how many Taka it was.',
+          });
+          return;
+        }
+        if (!reason || (entryType !== 'expense' && !personName)) {
+          sendToolReply({
+            ok: false,
+            error: entryType === 'expense'
+              ? 'Missing expense reason. Ask Boss in Bengali what the expense was for before saving.'
+              : 'Missing person name. Ask Boss in Bengali who the money was given to or received from before saving.',
           });
           return;
         }
@@ -959,6 +988,45 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         : parsed;
       setDraftPreview(finalParsed);
       const kind = finalParsed.entryKind || 'sale';
+      const hasKnownOperator = cfg.operators.some(
+        (operator) => operator.name.trim().toLowerCase() === finalParsed.operator.trim().toLowerCase(),
+      );
+      if (
+        kind === 'sale' &&
+        (!hasKnownOperator || !finalParsed.coachNumber.trim() || finalParsed.totalTaka <= 0)
+      ) {
+        const missing = [
+          !hasKnownOperator ? 'কোন অপারেটর' : '',
+          !finalParsed.coachNumber.trim() ? 'কোচ নাম্বার' : '',
+          finalParsed.totalTaka <= 0 ? 'ভাড়া কত' : '',
+        ].filter(Boolean);
+        appendOrUpdateBubble('assistant', `বস, ${missing.join(' আর ')} বলবেন?`);
+        finalizeBubbles('assistant');
+        return;
+      }
+      if (
+        kind === 'expense' &&
+        ((finalParsed.amount ?? 0) <= 0 ||
+          !finalParsed.reason?.trim() ||
+          ((finalParsed.expenseType === 'given' || finalParsed.expenseType === 'taken') &&
+            !finalParsed.personName?.trim()))
+      ) {
+        const missing = [
+          (finalParsed.amount ?? 0) <= 0 ? 'কত টাকা' : '',
+          !finalParsed.reason?.trim() ? 'কী কারণে' : '',
+          ((finalParsed.expenseType === 'given' || finalParsed.expenseType === 'taken') &&
+            !finalParsed.personName?.trim())
+            ? 'কাকে বা কার কাছ থেকে' : '',
+        ].filter(Boolean);
+        appendOrUpdateBubble('assistant', `বস, ${missing.join(' আর ')} বলবেন?`);
+        finalizeBubbles('assistant');
+        return;
+      }
+      if (kind === 'bikash' && (finalParsed.amount ?? 0) <= 0) {
+        appendOrUpdateBubble('assistant', 'বস, বিকাশের কত টাকা লিখব?');
+        finalizeBubbles('assistant');
+        return;
+      }
       if (kind === 'expense' && onSaveExpense && (finalParsed.amount ?? 0) > 0) {
         await onSaveExpense({
           businessDate: cfg.businessDate,
