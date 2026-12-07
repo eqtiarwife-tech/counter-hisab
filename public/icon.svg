@@ -1,18 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="96" fill="#047857"/>
-  <!-- Bus / Ledger frame -->
-  <rect x="104" y="104" width="304" height="272" rx="40" fill="#ffffff"/>
-  <!-- Top bus destination / ledger header band -->
-  <rect x="132" y="132" width="248" height="44" rx="12" fill="#d1fae5"/>
-  <!-- Windshield / Spreadsheet grid lines -->
-  <rect x="132" y="196" width="114" height="72" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="10"/>
-  <rect x="266" y="196" width="114" height="72" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="10"/>
-  <!-- Ledger / Bus grille lines -->
-  <rect x="132" y="290" width="248" height="16" rx="8" fill="#047857"/>
-  <rect x="132" y="322" width="160" height="16" rx="8" fill="#10b981"/>
-  <!-- Bus wheels / Bottom accents -->
-  <rect x="136" y="376" width="56" height="32" rx="12" fill="#064e3b"/>
-  <rect x="320" y="376" width="56" height="32" rx="12" fill="#064e3b"/>
-  <!-- Headlights -->
-  <circle cx="356" cy="330" r="14" fill="#f59e0b"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#043927"/>
+      <stop offset=".58" stop-color="#065f46"/>
+      <stop offset="1" stop-color="#92630a"/>
+    </linearGradient>
+    <linearGradient id="ticket" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fef3c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#background)"/>
+  <path d="M92 174a28 28 0 0 1 28-28h272a28 28 0 0 1 28 28v42a22 22 0 0 0 0 44v50a28 28 0 0 1-28 28H120a28 28 0 0 1-28-28v-50a22 22 0 0 0 0-44z" fill="url(#ticket)"/>
+  <path d="M256 158v200" fill="none" stroke="#d6b65b" stroke-dasharray="9 13" stroke-linecap="round" stroke-width="8"/>
+  <g fill="#065f46">
+    <path d="M145 201a22 22 0 0 1 22-22h48a22 22 0 0 1 22 22v71h-92z"/>
+    <path d="M156 215h29v32h-29zm41 0h29v32h-29z" fill="#d1fae5"/>
+    <path d="M136 275h110v15a12 12 0 0 1-12 12h-86a12 12 0 0 1-12-12z"/>
+    <circle cx="159" cy="304" r="13"/>
+    <circle cx="224" cy="304" r="13"/>
+  </g>
+  <path d="M296 211h91M296 233h70" fill="none" stroke="#d6b65b" stroke-linecap="round" stroke-width="9"/>
+  <path d="M300 268h72" fill="none" stroke="#065f46" stroke-linecap="round" stroke-width="9"/>
+  <path d="M336 260v82m-30-63h59m-59 18h59m-53-18c6 19 24 28 47 28-6 15-22 26-48 27" fill="none" stroke="#065f46" stroke-linecap="round" stroke-linejoin="round" stroke-width="13"/>
+  <path d="M351 315l15 18" fill="none" stroke="#92630a" stroke-linecap="round" stroke-width="8"/>
 </svg>

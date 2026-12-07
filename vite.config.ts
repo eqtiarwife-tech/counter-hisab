@@ -26,8 +26,8 @@ export default defineConfig(() => {
           name: 'Tuhin Enterprise Hisab Nikash',
           short_name: 'Tuhin Hisab',
           description:
-            'Excel-style bus ticket counter accounting ledger for Tuhin Enterprise with live operator summaries, expenses, and Firebase real-time sync.',
-          theme_color: '#f8fafc',
+            'Bus ticket counter accounting for Tuhin Enterprise, with ticket sales, expenses, operator summaries, person ledgers, and Firebase sync.',
+          theme_color: '#065f46',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: base,

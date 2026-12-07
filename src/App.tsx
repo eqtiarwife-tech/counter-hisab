@@ -23,7 +23,6 @@ import { MonthlySummary } from './components/MonthlySummary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { TicketSalesGrid } from './components/TicketSalesGrid';
-import { VoiceAssistant } from './components/VoiceAssistant';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   addDays,
@@ -938,35 +937,6 @@ export default function App() {
           </button>
         </div>
       </nav>
-
-      {/* Floating Draggable Microphone Voice Assistant */}
-      <VoiceAssistant
-        businessDate={selectedDate}
-        operators={operators}
-        overrides={overrides}
-        places={settings.places}
-        hintKind={
-          mobileTab === 'expenses'
-            ? 'expense'
-            : mobileTab === 'bikash'
-              ? 'bikash'
-              : 'sale'
-        }
-        onAutoSavedSection={(kind) => {
-          if (kind === 'expense') setMobileTab('expenses');
-          else if (kind === 'bikash') setMobileTab('bikash');
-          else setMobileTab('sales');
-        }}
-        onConfirmSave={async (sale) => {
-          await addSaleRow(user.uid, sale);
-        }}
-        onSaveExpense={async (exp) => {
-          await addExpenseRow(user.uid, exp);
-        }}
-        onSaveBikash={async (entry) => {
-          await addBikashRow(user.uid, entry);
-        }}
-      />
 
       {/* Settings Modal */}
       <SettingsModal

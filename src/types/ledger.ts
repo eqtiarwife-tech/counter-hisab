@@ -82,29 +82,6 @@ export interface BikashEntry {
   updatedAt?: unknown;
 }
 
-export type VoiceEntryKind = 'sale' | 'expense' | 'bikash';
-
-export interface ParsedVoiceSale {
-  entryKind?: VoiceEntryKind;
-  transcript: string;
-  correctionNote?: string;
-  operator: string;
-  coachNumber: string;
-  travelDate: string;
-  fromPlace: string;
-  toPlace: string;
-  tickets: number;
-  totalTaka: number;
-  cashReceived: number;
-  cashReceivedSpecified?: boolean;
-  due: number;
-  expenseType?: ExpenseEntryType;
-  personName?: string;
-  reason?: string;
-  bikashNote?: string;
-  amount?: number;
-}
-
 export const DEFAULT_PLACES: string[] = [
   'Dhaka',
   'Chattogram',

@@ -1,6 +1,6 @@
 {
   "name": "Tuhin Enterprise Hisab Nikash",
-  "description": "তুহিন এন্টারপ্রাইজ হিসাব নিকাশ - Excel-style bus ticket counter accounting ledger with live operator totals, 2 AM business day rollover, expense tracking, voice entry, and Firebase cloud sync.",
-  "requestFramePermissions": ["microphone"],
+  "description": "তুহিন এন্টারপ্রাইজ হিসাব নিকাশ - Excel-style bus ticket counter accounting ledger with live operator totals, 2 AM business day rollover, expense tracking, and Firebase cloud sync.",
+  "requestFramePermissions": [],
   "majorCapabilities": []
 }
