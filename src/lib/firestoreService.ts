@@ -61,6 +61,7 @@ export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
         updatedBy: uid,
         showMonthlySummary: false,
         places: DEFAULT_PLACES,
+        operatorPlaces: {},
         updatedAt: serverTimestamp(),
       });
     }
@@ -117,12 +118,23 @@ export function subscribeUserSettings(
           places: Array.isArray(d.places)
             ? d.places.filter((p): p is string => typeof p === 'string')
             : DEFAULT_PLACES,
+          operatorPlaces:
+            d.operatorPlaces && typeof d.operatorPlaces === 'object'
+              ? Object.fromEntries(
+                  Object.entries(d.operatorPlaces).filter(
+                    (entry): entry is [string, string[]] =>
+                      Array.isArray(entry[1]) &&
+                      entry[1].every((p) => typeof p === 'string'),
+                  ),
+                )
+              : {},
         });
       } else {
         onData({
           workspaceId: WORKSPACE_ID,
           showMonthlySummary: false,
           places: DEFAULT_PLACES,
+          operatorPlaces: {},
         });
       }
     },
@@ -619,19 +631,33 @@ export async function saveDailyOpeningCash(
 
 export async function saveUserSettings(
   uid: string,
-  settings: { showMonthlySummary: boolean; places: string[] },
+  settings: {
+    showMonthlySummary: boolean;
+    places: string[];
+    operatorPlaces: Record<string, string[]>;
+  },
 ): Promise<void> {
   const path = `workspaces/${WORKSPACE_ID}/settings/main`;
   const cleanPlaces = settings.places
     .map((p) => clampStr(p, 80))
     .filter(Boolean)
     .slice(0, 200);
+  const cleanOperatorPlaces = Object.fromEntries(
+    Object.entries(settings.operatorPlaces).map(([operator, operatorPlaces]) => [
+      clampStr(operator, 80),
+      operatorPlaces
+        .map((place) => clampStr(place, 80))
+        .filter(Boolean)
+        .slice(0, 200),
+    ]),
+  );
   try {
     await setDoc(doc(db, path), {
       workspaceId: WORKSPACE_ID,
       updatedBy: uid,
       showMonthlySummary: settings.showMonthlySummary,
       places: cleanPlaces,
+      operatorPlaces: cleanOperatorPlaces,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

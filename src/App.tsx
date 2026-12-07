@@ -59,6 +59,7 @@ import {
 } from './lib/firestoreService';
 import {
   DEFAULT_PLACES,
+  DEFAULT_OPERATOR_PLACES,
   type BikashEntry,
   type BusOperator,
   type CommissionOverride,
@@ -121,6 +122,7 @@ export default function App() {
     workspaceId: 'main',
     showMonthlySummary: false,
     places: DEFAULT_PLACES,
+    operatorPlaces: {},
   });
   const [operators, setOperators] = useState<BusOperator[]>([]);
   const [overrides, setOverrides] = useState<CommissionOverride[]>([]);
@@ -285,14 +287,43 @@ export default function App() {
     }
   };
 
-  const handleAddPlace = async (place: string) => {
+  const handleAddPlace = async (place: string, operatorName?: string) => {
     if (!user) return;
     const clean = place.trim();
     if (!clean) return;
+    if (operatorName) {
+      const operatorPlaces =
+        settings.operatorPlaces[operatorName] ??
+        Object.entries(settings.operatorPlaces).find(
+          ([name]) => name.toLowerCase() === operatorName.toLowerCase(),
+        )?.[1] ??
+        [];
+      const defaultPlaces =
+        Object.entries(DEFAULT_OPERATOR_PLACES).find(
+          ([name]) => name.toLowerCase() === operatorName.toLowerCase(),
+        )?.[1] ?? DEFAULT_PLACES;
+      if (
+        [...defaultPlaces, ...operatorPlaces].some(
+          (existing) => existing.toLowerCase() === clean.toLowerCase(),
+        )
+      ) {
+        return;
+      }
+      await saveUserSettings(user.uid, {
+        showMonthlySummary: settings.showMonthlySummary,
+        places: settings.places,
+        operatorPlaces: {
+          ...settings.operatorPlaces,
+          [operatorName]: [...operatorPlaces, clean],
+        },
+      });
+      return;
+    }
     if (settings.places.some((p) => p.toLowerCase() === clean.toLowerCase())) return;
     await saveUserSettings(user.uid, {
       showMonthlySummary: settings.showMonthlySummary,
       places: [...settings.places, clean],
+      operatorPlaces: settings.operatorPlaces,
     });
   };
 
@@ -301,6 +332,7 @@ export default function App() {
     await saveUserSettings(user.uid, {
       showMonthlySummary: settings.showMonthlySummary,
       places: settings.places.filter((p) => p !== place),
+      operatorPlaces: settings.operatorPlaces,
     });
   };
 
@@ -745,7 +777,7 @@ export default function App() {
                   businessDate={selectedDate}
                   operators={operators}
                   overrides={overrides}
-                  places={settings.places}
+                  operatorPlaces={settings.operatorPlaces}
                   onAddSale={async (sale) => {
                     await addSaleRow(user.uid, sale);
                   }}
@@ -817,7 +849,7 @@ export default function App() {
                 businessDate={selectedDate}
                 operators={operators}
                 overrides={overrides}
-                places={settings.places}
+                operatorPlaces={settings.operatorPlaces}
                 onAddSale={async (sale) => {
                   await addSaleRow(user.uid, sale);
                 }}
@@ -949,6 +981,7 @@ export default function App() {
           await saveUserSettings(user.uid, {
             showMonthlySummary: enabled,
             places: settings.places,
+            operatorPlaces: settings.operatorPlaces,
           });
         }}
         onUpdateOperatorCommission={handleUpdateOperatorCommission}

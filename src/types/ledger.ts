@@ -23,6 +23,7 @@ export interface UserSettings {
   updatedBy?: string;
   showMonthlySummary: boolean;
   places: string[];
+  operatorPlaces: Record<string, string[]>;
   updatedAt?: unknown;
 }
 
@@ -87,13 +88,47 @@ export const DEFAULT_PLACES: string[] = [
   'Chattogram',
   "Cox's Bazar",
   'Sylhet',
-  'Comilla',
   'Feni',
   'Noakhali',
-  'Bogura',
-  'Rajshahi',
-  'Mymensingh',
 ];
+
+export const DEFAULT_OPERATOR_PLACES: Record<string, string[]> = {
+  Ena: [
+    'Tekerhat (টেকেরহাট)',
+    'Barishal (বরিশাল)',
+    'Bakerganj (বাকেরগঞ্জ)',
+    'Lebukhali (লেবুখালী)',
+    'Patuakhali (পটুয়াখালী)',
+    'Amtali (আমতলী)',
+    'Kalapara (কলাপাড়া)',
+    'Kuakata (কুয়াকাটা)',
+    'Gopalganj (গোপালগঞ্জ)',
+    'Khulna (খুলনা)',
+    'Shaistaganj (শায়েস্তাগঞ্জ)',
+    'Sylhet (সিলেট)',
+    'Barguna (বরগুনা)',
+    'Subidkhali (সুবিদখালী)',
+    'Chandukhali (চান্দুখালী)',
+    'Sunamganj (সুনামগঞ্জ)',
+  ],
+  'Lal Sabuj': [
+    'Sonapur (সোনাপুর)',
+    'Feni (ফেনী)',
+    'Chattogram (চট্টগ্রাম)',
+    "Cox's Bazar (কক্সবাজার)",
+    'Kaptai (কাপ্তাই)',
+    'Lakshmipur (লক্ষ্মীপুর)',
+    'Raipur (রায়পুর)',
+  ],
+  Imperial: [
+    'Chattogram (চট্টগ্রাম)',
+    "Cox's Bazar (কক্সবাজার)",
+    'Sylhet (সিলেট)',
+    'Sunamganj (সুনামগঞ্জ)',
+    'Sreemangal (শ্রীমঙ্গল)',
+    'Moulvibazar (মৌলভীবাজার)',
+  ],
+};
 
 export const DEFAULT_OPERATORS: Array<{
   id: string;

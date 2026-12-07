@@ -2,7 +2,13 @@ import React, { useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
 import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
-import type { BusOperator, CommissionOverride, TicketSale } from '../types/ledger';
+import {
+  DEFAULT_OPERATOR_PLACES,
+  DEFAULT_PLACES,
+  type BusOperator,
+  type CommissionOverride,
+  type TicketSale,
+} from '../types/ledger';
 import { ExcelComboboxCell } from './ExcelComboboxCell';
 import { ExcelDateCell } from './ExcelDateCell';
 
@@ -11,7 +17,7 @@ interface TicketSalesGridProps {
   businessDate: string;
   operators: BusOperator[];
   overrides: CommissionOverride[];
-  places: string[];
+  operatorPlaces: Record<string, string[]>;
   onAddSale: (
     sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
   ) => Promise<void>;
@@ -22,14 +28,13 @@ interface TicketSalesGridProps {
   onDeleteSale: (saleId: string) => Promise<void>;
   onAddOperator: (name: string) => Promise<void>;
   onAddCoach: (operatorName: string, coach: string) => Promise<void>;
-  onAddPlace: (place: string) => Promise<void>;
+  onAddPlace: (place: string, operatorName?: string) => Promise<void>;
 }
 
 interface DraftRow {
   operator: string;
   coachNumber: string;
   travelDate: string;
-  fromPlace: string;
   toPlace: string;
   tickets: string;
   totalTaka: string;
@@ -43,7 +48,6 @@ const EDITABLE_COLS = [
   'operator',
   'coachNumber',
   'travelDate',
-  'fromPlace',
   'toPlace',
   'tickets',
   'totalTaka',
@@ -53,12 +57,14 @@ const EDITABLE_COLS = [
 
 type EditableCol = (typeof EDITABLE_COLS)[number];
 
+const ADD_PLACE_OPTION = '__add_new_place__';
+
 export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   sales,
   businessDate,
   operators,
   overrides,
-  places,
+  operatorPlaces,
   onAddSale,
   onUpdateSale,
   onDeleteSale,
@@ -72,7 +78,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     operator: opName,
     coachNumber: '',
     travelDate: businessDate,
-    fromPlace: '',
     toPlace: '',
     tickets: '',
     totalTaka: '',
@@ -94,12 +99,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const [newOpText, setNewOpText] = useState('');
   const [addingCoach, setAddingCoach] = useState(false);
   const [newCoachText, setNewCoachText] = useState('');
-  const [addingPlace, setAddingPlace] = useState<'from' | 'to' | null>(null);
+  const [addingPlace, setAddingPlace] = useState(false);
   const [newPlaceText, setNewPlaceText] = useState('');
 
   const [editingValues, setEditingValues] = useState<
     Record<string, Partial<Record<EditableCol, string>>>
   >({});
+  const [addingPlaceForRow, setAddingPlaceForRow] = useState<string | null>(null);
   const editingRef = useRef<Record<string, Partial<Record<EditableCol, string>>>>({});
 
   const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -132,6 +138,21 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
   const operatorNames = operators.map((o) => o.name);
 
+  const getToPlacesForOperator = (opName: string): string[] => {
+    const defaultPlaces =
+      Object.entries(DEFAULT_OPERATOR_PLACES).find(
+        ([name]) => name.toLowerCase() === opName.trim().toLowerCase(),
+      )?.[1] ?? DEFAULT_PLACES;
+    const customPlaces =
+      Object.entries(operatorPlaces).find(
+        ([name]) => name.toLowerCase() === opName.trim().toLowerCase(),
+      )?.[1] ?? [];
+    return [...defaultPlaces, ...customPlaces];
+  };
+
+  const getToPlaces = (opName: string): string[] =>
+    opName.trim() ? getToPlacesForOperator(opName) : DEFAULT_PLACES;
+
   const commitDraftRow = async () => {
     if (savingNew) return;
     const d = draftRef.current;
@@ -147,7 +168,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         cashNum <= 0 &&
         dueNum === 0 &&
         !d.coachNumber.trim() &&
-        !d.fromPlace.trim() &&
         !d.toPlace.trim())
     ) {
       return;
@@ -169,7 +189,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         operator: d.operator.trim(),
         coachNumber: d.coachNumber.trim(),
         travelDate: d.travelDate || businessDate,
-        fromPlace: d.fromPlace.trim(),
+        fromPlace: '',
         toPlace: d.toPlace.trim(),
         tickets: ticketsNum,
         totalTaka: totalNum,
@@ -256,7 +276,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const nextOperator = col === 'operator' ? rawVal.trim() : row.operator;
     const nextCoach = col === 'coachNumber' ? rawVal.trim() : row.coachNumber;
     const nextTravelDate = col === 'travelDate' ? (rawVal || row.travelDate) : row.travelDate;
-    const nextFrom = col === 'fromPlace' ? rawVal.trim() : row.fromPlace;
     const nextTo = col === 'toPlace' ? rawVal.trim() : row.toPlace;
     const nextTickets = col === 'tickets' ? Math.max(0, Number(rawVal) || 0) : row.tickets;
     const nextTotal = col === 'totalTaka' ? Math.max(0, Number(rawVal) || 0) : row.totalTaka;
@@ -267,7 +286,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     if (col === 'operator' && nextOperator !== row.operator) patch.operator = nextOperator;
     if (col === 'coachNumber' && nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
     if (col === 'travelDate' && nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
-    if (col === 'fromPlace' && nextFrom !== row.fromPlace) patch.fromPlace = nextFrom;
     if (col === 'toPlace' && nextTo !== row.toPlace) patch.toPlace = nextTo;
     if (col === 'tickets' && nextTickets !== row.tickets) patch.tickets = nextTickets;
     if (col === 'totalTaka' && nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
@@ -299,7 +317,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       const nextOperator = (pending.operator ?? row.operator).trim();
       const nextCoach = (pending.coachNumber ?? row.coachNumber).trim();
       const nextTravelDate = pending.travelDate || row.travelDate;
-      const nextFrom = (pending.fromPlace ?? row.fromPlace).trim();
       const nextTo = (pending.toPlace ?? row.toPlace).trim();
       const nextTickets =
         pending.tickets !== undefined ? Math.max(0, Number(pending.tickets) || 0) : row.tickets;
@@ -317,7 +334,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       if (nextOperator !== row.operator) patch.operator = nextOperator;
       if (nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
       if (nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
-      if (nextFrom !== row.fromPlace) patch.fromPlace = nextFrom;
       if (nextTo !== row.toPlace) patch.toPlace = nextTo;
       if (nextTickets !== row.tickets) patch.tickets = nextTickets;
       if (nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
@@ -509,61 +525,31 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
             </div>
           </div>
 
-          {/* From / To Selectors */}
-          <div className="grid grid-cols-2 gap-2.5">
+          {/* To Selector */}
+          <div className="grid grid-cols-1 gap-2.5">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-blue-950">From</label>
-                <button
-                  type="button"
-                  onClick={() => setAddingPlace((p) => (p === 'from' ? null : 'from'))}
-                  className="text-[11px] font-bold text-blue-700 cursor-pointer"
-                >
-                  + Place
-                </button>
-              </div>
-              <select
-                value={draft.fromPlace}
-                onChange={(e) => updateDraft((d) => ({ ...d, fromPlace: e.target.value }))}
-                className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
-              >
-                <option value="">Select</option>
-                {places.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-                {draft.fromPlace && !places.includes(draft.fromPlace) && (
-                  <option value={draft.fromPlace}>{draft.fromPlace}</option>
-                )}
-              </select>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="mb-1">
                 <label className="text-xs font-bold text-blue-950">To</label>
-                <button
-                  type="button"
-                  onClick={() => setAddingPlace((p) => (p === 'to' ? null : 'to'))}
-                  className="text-[11px] font-bold text-blue-700 cursor-pointer"
-                >
-                  + Place
-                </button>
               </div>
               <select
                 value={draft.toPlace}
-                onChange={(e) => updateDraft((d) => ({ ...d, toPlace: e.target.value }))}
+                onChange={(e) => {
+                  if (e.target.value === ADD_PLACE_OPTION) {
+                    setAddingPlace(true);
+                    setNewPlaceText('');
+                    return;
+                  }
+                  updateDraft((d) => ({ ...d, toPlace: e.target.value }));
+                }}
                 className="w-full min-h-[48px] px-2.5 py-2 text-base font-medium text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
               >
                 <option value="">Select</option>
-                {places.map((p) => (
+                {getToPlaces(draft.operator).map((p) => (
                   <option key={p} value={p}>
                     {p}
                   </option>
                 ))}
-                {draft.toPlace && !places.includes(draft.toPlace) && (
-                  <option value={draft.toPlace}>{draft.toPlace}</option>
-                )}
+                <option value={ADD_PLACE_OPTION}>+ Add new place</option>
               </select>
             </div>
           </div>
@@ -574,7 +560,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 type="text"
                 value={newPlaceText}
                 onChange={(e) => setNewPlaceText(e.target.value)}
-                placeholder={`New ${addingPlace === 'from' ? 'From' : 'To'} place`}
+                placeholder="New To place"
                 className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
               />
               <button
@@ -582,14 +568,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 onClick={async () => {
                   const clean = newPlaceText.trim();
                   if (!clean) return;
-                  await onAddPlace(clean);
-                  updateDraft((d) =>
-                    addingPlace === 'from'
-                      ? { ...d, fromPlace: clean }
-                      : { ...d, toPlace: clean },
-                  );
+                  await onAddPlace(clean, draftRef.current.operator);
+                  updateDraft((d) => ({ ...d, toPlace: clean }));
                   setNewPlaceText('');
-                  setAddingPlace(null);
+                  setAddingPlace(false);
                 }}
                 className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
               >
@@ -685,7 +667,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           const rowOp = getRowFieldVal(row, 'operator');
           const rowCoach = getRowFieldVal(row, 'coachNumber');
           const rowCoaches = getCoachesForOperator(rowOp);
-          const rowFrom = getRowFieldVal(row, 'fromPlace');
           const rowTo = getRowFieldVal(row, 'toPlace');
           const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
           const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
@@ -783,49 +764,56 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">From</label>
-                  <select
-                    value={rowFrom}
-                    onChange={(e) => {
-                      setRowFieldDraft(row.id, 'fromPlace', e.target.value);
-                      void commitExistingCell(row, 'fromPlace', e.target.value);
-                    }}
-                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
-                  >
-                    <option value="">Select</option>
-                    {places.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                    {rowFrom && !places.includes(rowFrom) && (
-                      <option value={rowFrom}>{rowFrom}</option>
-                    )}
-                  </select>
-                </div>
-
+              <div className="grid grid-cols-1 gap-2.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">To</label>
                   <select
                     value={rowTo}
                     onChange={(e) => {
+                      if (e.target.value === ADD_PLACE_OPTION) {
+                        setAddingPlaceForRow(row.id);
+                        setNewPlaceText('');
+                        return;
+                      }
                       setRowFieldDraft(row.id, 'toPlace', e.target.value);
                       void commitExistingCell(row, 'toPlace', e.target.value);
                     }}
                     className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
                   >
                     <option value="">Select</option>
-                    {places.map((p) => (
+                    {getToPlaces(rowOp).map((p) => (
                       <option key={p} value={p}>
                         {p}
                       </option>
                     ))}
-                    {rowTo && !places.includes(rowTo) && (
-                      <option value={rowTo}>{rowTo}</option>
-                    )}
+                    <option value={ADD_PLACE_OPTION}>+ Add new place</option>
                   </select>
+                  {addingPlaceForRow === row.id && (
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        type="text"
+                        value={newPlaceText}
+                        onChange={(e) => setNewPlaceText(e.target.value)}
+                        placeholder="New To place"
+                        className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const clean = newPlaceText.trim();
+                          if (!clean) return;
+                          await onAddPlace(clean, rowOp);
+                          setRowFieldDraft(row.id, 'toPlace', clean);
+                          await commitExistingCell(row, 'toPlace', clean);
+                          setNewPlaceText('');
+                          setAddingPlaceForRow(null);
+                        }}
+                        className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -907,7 +895,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Operator</th>
               <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Coach number</th>
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Travel date</th>
-              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">From</th>
               <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">To</th>
               <th className="w-20 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Tickets</th>
               <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Total taka</th>
@@ -997,25 +984,8 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
                   <td className="p-0 border-r border-slate-200 h-10">
                     <ExcelComboboxCell
-                      value={getRowFieldVal(row, 'fromPlace')}
-                      options={places}
-                      addLabel="Add new place"
-                      ariaLabel="From place"
-                      inputRef={setCellRef(row.id, 'fromPlace')}
-                      onChange={(val) => {
-                        setRowFieldDraft(row.id, 'fromPlace', val);
-                        void commitExistingCell(row, 'fromPlace', val);
-                      }}
-                      onAddNewOption={onAddPlace}
-                      onNavigateNext={() => focusNextCol(row.id, 'fromPlace')}
-                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
-                    />
-                  </td>
-
-                  <td className="p-0 border-r border-slate-200 h-10">
-                    <ExcelComboboxCell
                       value={getRowFieldVal(row, 'toPlace')}
-                      options={places}
+                      options={getToPlaces(getRowFieldVal(row, 'operator'))}
                       addLabel="Add new place"
                       ariaLabel="To place"
                       inputRef={setCellRef(row.id, 'toPlace')}
@@ -1023,7 +993,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                         setRowFieldDraft(row.id, 'toPlace', val);
                         void commitExistingCell(row, 'toPlace', val);
                       }}
-                      onAddNewOption={onAddPlace}
+                      onAddNewOption={(place) =>
+                        onAddPlace(place, getRowFieldVal(row, 'operator'))
+                      }
                       onNavigateNext={() => focusNextCol(row.id, 'toPlace')}
                       onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
                     />
@@ -1183,29 +1155,16 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
               <td className="p-0 border-r border-slate-300 h-11">
                 <ExcelComboboxCell
-                  value={draft.fromPlace}
-                  options={places}
-                  placeholder="From"
-                  addLabel="Add new place"
-                  ariaLabel="New row from place"
-                  inputRef={setCellRef('new', 'fromPlace')}
-                  onChange={(val) => updateDraft((d) => ({ ...d, fromPlace: val }))}
-                  onAddNewOption={onAddPlace}
-                  onNavigateNext={() => focusNextCol('new', 'fromPlace')}
-                  onEnterRow={() => void commitDraftRow()}
-                />
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                <ExcelComboboxCell
                   value={draft.toPlace}
-                  options={places}
+                  options={getToPlaces(draft.operator)}
                   placeholder="To"
                   addLabel="Add new place"
                   ariaLabel="New row to place"
                   inputRef={setCellRef('new', 'toPlace')}
                   onChange={(val) => updateDraft((d) => ({ ...d, toPlace: val }))}
-                  onAddNewOption={onAddPlace}
+                  onAddNewOption={(place) =>
+                    onAddPlace(place, draftRef.current.operator)
+                  }
                   onNavigateNext={() => focusNextCol('new', 'toPlace')}
                   onEnterRow={() => void commitDraftRow()}
                 />
