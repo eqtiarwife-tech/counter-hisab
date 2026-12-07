@@ -96,6 +96,7 @@ export interface ParsedVoiceSale {
   tickets: number;
   totalTaka: number;
   cashReceived: number;
+  cashReceivedSpecified?: boolean;
   due: number;
   expenseType?: ExpenseEntryType;
   personName?: string;

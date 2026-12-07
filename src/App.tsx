@@ -945,10 +945,6 @@ export default function App() {
         operators={operators}
         overrides={overrides}
         places={settings.places}
-        sales={sales}
-        expenses={expenses}
-        bikashEntries={bikashEntries}
-        openingCash={dailyMeta.openingCash}
         hintKind={
           mobileTab === 'expenses'
             ? 'expense'

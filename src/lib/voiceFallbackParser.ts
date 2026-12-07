@@ -7,6 +7,7 @@ import type {
 import { addDays, formatYyyyMmDd } from './businessDay';
 
 const NUMBER_WORDS: Record<string, number> = {
+  zero: 0, শূন্য: 0, জিরো: 0,
   one: 1, a: 1, single: 1, ek: 1, ekta: 1, এক: 1, একটা: 1, একটি: 1, একজন: 1, एक: 1,
   two: 2, couple: 2, dui: 2, duita: 2, duto: 2, do: 2, দুই: 2, দুইটা: 2, দুটো: 2, দুটি: 2, দুজন: 2, দুটা: 2, दो: 2,
   three: 3, tin: 3, tinta: 3, teen: 3, তিন: 3, তিনটা: 3, তিনটি: 3, তিনটে: 3, তিনজন: 3, तीन: 3,
@@ -21,7 +22,90 @@ const NUMBER_WORDS: Record<string, number> = {
   twelve: 12, বারো: 12, বারোটা: 12,
   fifteen: 15, পনেরো: 15,
   twenty: 20, বিশ: 20, কুড়ি: 20,
+  তেরো: 13, তেরোটা: 13, চৌদ্দ: 14, চৌদ্দটা: 14, পনেরোটা: 15,
+  ষোল: 16, ষোলো: 16, সতেরো: 17, আঠারো: 18, উনিশ: 19,
+  ত্রিশ: 30, তিরিশ: 30, চল্লিশ: 40, পঞ্চাশ: 50, ষাট: 60, সত্তর: 70,
+  আশি: 80, নব্বই: 90,
+  একুশ: 21, বাইশ: 22, তেইশ: 23, চব্বিশ: 24, পঁচিশ: 25,
+  ছাব্বিশ: 26, সাতাশ: 27, আটাশ: 28, ঊনত্রিশ: 29,
+  একত্রিশ: 31, বত্রিশ: 32, তেত্রিশ: 33, চৌত্রিশ: 34, পঁয়ত্রিশ: 35,
+  ছত্রিশ: 36, সাঁইত্রিশ: 37, আটত্রিশ: 38, ঊনচল্লিশ: 39,
+  একচল্লিশ: 41, বিয়াল্লিশ: 42, তেতাল্লিশ: 43, চুয়াল্লিশ: 44,
+  পঁয়তাল্লিশ: 45, ছেচল্লিশ: 46, সাতচল্লিশ: 47, আটচল্লিশ: 48, ঊনপঞ্চাশ: 49,
+  একান্ন: 51, বাহান্ন: 52, তিপ্পান্ন: 53, চুয়ান্ন: 54, পঞ্চান্ন: 55,
+  ছাপ্পান্ন: 56, সাতান্ন: 57, আটান্ন: 58, ঊনষাট: 59,
+  একষট্টি: 61, বাষট্টি: 62, তেষট্টি: 63, চৌষট্টি: 64, পঁয়ষট্টি: 65,
+  ছেষট্টি: 66, সাতষট্টি: 67, আটষট্টি: 68, ঊনসত্তর: 69,
+  একাত্তর: 71, বাহাত্তর: 72, তিয়াত্তর: 73, চুয়াত্তর: 74,
+  পঁচাত্তর: 75, ছিয়াত্তর: 76, সাতাত্তর: 77, আটাত্তর: 78, ঊনআশি: 79,
+  একাশি: 81, বিরাশি: 82, তিরাশি: 83, চুরাশি: 84, পঁচাশি: 85,
+  ছিয়াশি: 86, সাতাশি: 87, আটাশি: 88, ঊননব্বই: 89,
+  একানব্বই: 91, বিরানব্বই: 92, তিরানব্বই: 93, চুরানব্বই: 94,
+  পঁচানব্বই: 95, ছিয়ানব্বই: 96, সাতানব্বই: 97, আটানব্বই: 98, নিরানব্বই: 99,
+  একশ: 100, একশো: 100, শত: 100, শো: 100,
+  দুইশ: 200, দুশ: 200, দুইশো: 200, তিনশ: 300, তিনশো: 300,
+  চারশ: 400, চারশো: 400, পাঁচশ: 500, পাঁচশো: 500, পাচশ: 500, পাচশো: 500,
+  ছয়শ: 600, ছয়শ: 600, ছয়শো: 600, ছয়শো: 600, সাতশ: 700, সাতশো: 700,
+  আটশ: 800, আটশো: 800, নয়শ: 900, নয়শ: 900, নয়শো: 900, নয়শো: 900,
+  হাজার: 1000,
 };
+
+export function parseSpokenNumber(text: string): number | null {
+  const normalized = normalizeDigits(text)
+    .replace(/(?:taka|tk|টাকা|টাকার)$/i, '')
+    .trim()
+    .toLowerCase();
+  const numeric = normalized.match(/^\s*\d+(?:\.\d+)?\s*$/);
+  if (numeric) return Number(numeric[0]);
+
+  const words = normalized
+    .split(/[\s-]+/)
+    .filter((word) => !/^(?:মোট|ভাড়া|ভাড়া|হবে|টাকা|টাকার|টিকিট|টিকেট|সিট|টি|টা)$/i.test(word));
+  if (words.length === 0 || words.some((word) => NUMBER_WORDS[word] === undefined)) {
+    return null;
+  }
+
+  let total = 0;
+  let current = 0;
+  for (const word of words) {
+    const value = NUMBER_WORDS[word];
+    if (value === 1000) {
+      total += (current || 1) * value;
+      current = 0;
+    } else if (value === 100) {
+      current = (current || 1) * value;
+    } else {
+      current += value;
+    }
+  }
+  return total + current;
+}
+
+function findNumberSequence(text: string, fromEnd = false): number | null {
+  for (const amount of SPOKEN_AMOUNTS) {
+    if (amount.pattern.test(text)) return amount.value;
+  }
+  const tokens = normalizeDigits(text)
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\d.]+/u)
+    .filter(Boolean);
+  if (fromEnd) tokens.reverse();
+
+  const sequence: string[] = [];
+  for (const token of tokens) {
+    if (/^(?:মোট|ভাড়া|ভাড়া|হবে|টাকা|টাকার|টিকিট|টিকেট|সিট|টি|টা)$/i.test(token)) {
+      if (sequence.length && !/^(?:টাকা|টাকার|টি|টা)$/i.test(token)) break;
+      continue;
+    }
+    if (NUMBER_WORDS[token] !== undefined || /^\d+(?:\.\d+)?$/.test(token)) {
+      sequence.push(token);
+    } else if (sequence.length) {
+      break;
+    }
+  }
+  if (fromEnd) sequence.reverse();
+  return sequence.length ? parseSpokenNumber(sequence.join(' ')) : null;
+}
 
 const SPOKEN_AMOUNTS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /সাড়ে\s*তিন\s*হাজার|সাড়ে\s*তিন\s*হাজার/i, value: 3500 },
@@ -146,7 +230,7 @@ export function fallbackParseVoiceTranscript(
         const customOp = operators.find(
           (o) => o.name.toLowerCase() === alias.name.toLowerCase(),
         );
-        matchedOperator = customOp ? customOp.name : alias.name;
+        matchedOperator = customOp?.name || '';
         break;
       }
     }
@@ -252,9 +336,9 @@ export function fallbackParseVoiceTranscript(
   }
 
   // 5. Tickets count (use last match if speaker corrected themselves)
-  let tickets = 1;
+  let tickets = 0;
   const ticketMatches = Array.from(
-    norm.matchAll(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\s*টিকিট|টি\s*টিকিট|টা|টি|জন|टिकट)/gi),
+    norm.matchAll(/(\d+)\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|(?:টা|টি)(?!কা)|জন|टिकट)/gi),
   );
   if (ticketMatches.length > 0) {
     const last = ticketMatches[ticketMatches.length - 1];
@@ -262,7 +346,7 @@ export function fallbackParseVoiceTranscript(
   } else {
     for (const [word, val] of Object.entries(NUMBER_WORDS)) {
       const re = new RegExp(
-        `(?:^|\\s)${word}\\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|টা\\s*টিকিট|টি\\s*টিকিট|टिकट)?(?=\\s|$|,)`,
+        `(?:^|\\s)${word}(?:টা|টি|জন)?\\s*(?:ticket|tickets|seat|seats|টিকেট|টিকিট|সিট|टिकट)?(?=\\s|$|,)`,
         'i',
       );
       if (
@@ -275,42 +359,121 @@ export function fallbackParseVoiceTranscript(
   }
 
   // 6. Total taka & cash received
-  let totalTaka = 0;
-  const takaMatches = Array.from(norm.matchAll(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|টাকার|टका|रुपये)/gi));
-  if (takaMatches.length > 0) {
-    totalTaka = Number(takaMatches[takaMatches.length - 1][1]) || 0;
-  } else {
+  const amountMatches: Array<{ index: number; end: number; value: number }> = [];
+  for (const match of norm.matchAll(/(\d+(?:\.\d+)?)\s*(?:taka|tk|টাকা|টাকার|टका|रुपये)/gi)) {
+    amountMatches.push({
+      index: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+      value: Number(match[1]) || 0,
+    });
+  }
+  for (const match of norm.matchAll(
+    /([\p{L}\p{M}]+(?:[\s-]+[\p{L}\p{M}]+){0,5})\s*(?:taka|tk|টাকা|টাকার)/giu,
+  )) {
+    const value = parseSpokenNumber(match[1]);
+    if (value !== null) {
+      amountMatches.push({
+        index: match.index ?? 0,
+        end: (match.index ?? 0) + match[0].length,
+        value,
+      });
+    }
+  }
+  amountMatches.sort((a, b) => a.index - b.index);
+  const cashMarker = /(?:cash|নগদ|ক্যাশ|দিছে|দিয়েছে|দিয়েছে|পেলাম)/i.exec(norm);
+  let cashReceived = 0;
+  let cashReceivedSpecified = false;
+  let cashAmountMatch: (typeof amountMatches)[number] | undefined;
+  if (cashMarker) {
+    const markerEnd = (cashMarker.index ?? 0) + cashMarker[0].length;
+    const afterMarker = findNumberSequence(norm.slice(markerEnd));
+    const textBeforeMarker = norm.slice(0, cashMarker.index ?? 0);
+    const beforeMarker = /মোট|total|ভাড়া|ভাড়া|fare/i.test(textBeforeMarker)
+      ? null
+      : findNumberSequence(textBeforeMarker, true);
+    cashAmountMatch = amountMatches.find((match) => match.index >= markerEnd);
+    if (!cashAmountMatch && afterMarker === null) {
+      cashAmountMatch = amountMatches.filter((match) => match.end <= (cashMarker.index ?? 0)).at(-1);
+    }
+    cashReceived = afterMarker ?? beforeMarker ?? 0;
+    cashReceivedSpecified = afterMarker !== null || beforeMarker !== null;
+  }
+  const totalCandidates = amountMatches.filter(
+    (match) => match !== cashAmountMatch,
+  );
+  const amountHasLabel = (
+    match: (typeof amountMatches)[number],
+    label: RegExp,
+    beforeOnly = false,
+  ) => {
+    const start = Math.max(0, match.index - 35);
+    const before = norm.slice(start, match.index);
+    const priorLabel = before.match(label);
+    if (priorLabel?.[0]) {
+      const labelEnd = before.lastIndexOf(priorLabel[0]) + priorLabel[0].length;
+      if (!/\d+(?:\.\d+)?\s*(?:taka|tk|টাকা|টাকার)/i.test(before.slice(labelEnd))) {
+        return true;
+      }
+    }
+    if (beforeOnly) return false;
+    const after = norm.slice(match.end, Math.min(norm.length, match.end + 30));
+    const nextLabel = after.match(label);
+    if (!nextLabel?.[0]) return false;
+    const labelIndex = after.indexOf(nextLabel[0]);
+    return !/\d+(?:\.\d+)?\s*(?:taka|tk|টাকা|টাকার)/i.test(after.slice(0, labelIndex));
+  };
+  const hasNonTotalLabel = (match: (typeof amountMatches)[number]) =>
+    amountHasLabel(match, /বাকি|বাকী|due|ডিউ|কমিশন|commission/i);
+  const labeledTotal = totalCandidates.filter((match) =>
+    amountHasLabel(match, /মোট|total|fare|ভাড়া|ভাড়া/i, true) && !hasNonTotalLabel(match),
+  );
+  const unlabeledTotals = totalCandidates.filter(
+    (match) =>
+      !hasNonTotalLabel(match) &&
+      !amountHasLabel(match, /মোট|total|fare|ভাড়া|ভাড়া/i, true),
+  );
+  let totalTaka =
+    labeledTotal.at(-1)?.value ?? (unlabeledTotals.length === 1 ? unlabeledTotals[0].value : 0);
+  if (totalTaka === 0 && !amountMatches.length) {
+    const totalText = cashMarker ? norm.slice(0, cashMarker.index ?? 0) : norm;
     for (const item of SPOKEN_AMOUNTS) {
-      if (item.pattern.test(norm)) {
+      if (item.pattern.test(totalText)) {
         totalTaka = item.value;
         break;
       }
     }
   }
-  if (totalTaka === 0) {
-    const coachDigits = matchedCoach.replace(/\D/g, '');
-    const nums = Array.from(norm.matchAll(/\b(\d+)\b/g))
-      .map((m) => Number(m[1]))
-      .filter((n) => n >= 10 && String(n) !== coachDigits);
-    if (nums.length > 0) {
-      totalTaka = nums[nums.length - 1];
-    }
-  }
 
-  let cashReceived = totalTaka;
-  const cashMatch = norm.match(
-    /(?:cash|নগদ|ক্যাশ|দিছে|দিয়েছে|দিয়েছে|পেলাম)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:নগদ|ক্যাশ|দিছে|দিয়েছে|দিয়েছে|পেলাম)/i,
-  );
-  if (cashMatch) {
-    const cVal = Number(cashMatch[1] || cashMatch[2]);
-    if (cVal > 0) cashReceived = cVal;
-  }
-
+  const dueMarker = /বাকি|বাকী|due|ডিউ/i.exec(norm);
   let due = 0;
+  if (dueMarker) {
+    const markerIndex = dueMarker.index ?? 0;
+    const markerEnd = markerIndex + dueMarker[0].length;
+    const followingDueAmount = amountMatches.find(
+      (match) =>
+        match !== cashAmountMatch &&
+        match.index >= markerEnd &&
+        match.index - markerEnd <= 20 &&
+        !/(?:cash|নগদ|ক্যাশ)/i.test(norm.slice(markerEnd, match.index)),
+    );
+    const precedingDueAmount = amountMatches
+      .filter(
+        (match) =>
+          match !== cashAmountMatch &&
+          match.end <= markerIndex &&
+          markerIndex - match.end <= 20 &&
+          !amountMatches.some(
+            (other) =>
+              other !== match && other.index >= match.end && other.end <= markerIndex,
+          ),
+      )
+      .at(-1);
+    due = followingDueAmount?.value ?? precedingDueAmount?.value ?? 0;
+  }
   const dueMatch = norm.match(
     /(\d+(?:\.\d+)?)\s*(?:taka\s*)?(?:due|baki|বাকি|বাকী|ডিউ)|(?:due|baki|বাকি|বাকী|ডিউ)\s*(\d+(?:\.\d+)?)/i,
   );
-  if (dueMatch) {
+  if (!dueMarker && dueMatch) {
     due = Number(dueMatch[1] || dueMatch[2]) || 0;
   }
 
@@ -341,22 +504,24 @@ export function fallbackParseVoiceTranscript(
 
   let personName = '';
   if (entryKind === 'expense' && (expenseType === 'given' || expenseType === 'taken')) {
-    const personMatch = correctedText.match(
-      /^([A-Za-z\u0980-\u09FF]+)(?:কে|ের|ের\s+কাছ)?\s+(?:থেকে\s+)?(?:দিলাম|দিয়েছি|দিয়েছি|নিলাম|নিয়েছি|নিয়েছি|পেয়েছি|পেয়েছি|ধার)/i,
-    );
+    const personMatch = correctedText.match(/^([A-Za-z\u0980-\u09FF]+?)(?:কে|র)?(?:\s|$)/i);
     if (personMatch?.[1]) {
       personName = personMatch[1].trim();
     }
   }
 
-  const cleanReason = transcript
+  const cleanReason = normalizeDigits(transcript)
     .replace(/\d+(?:\.\d+)?\s*(?:taka|tk|টাকা|টাকার)?/gi, '')
+    .replace(
+      /(?:খরচ|expense|বিকাশে?|বিকাশ|বিকাস|bikash|bkash|নিলাম|নিয়েছি|নিয়েছি|পেয়েছি|পেয়েছি|দিলাম|দিয়েছি|দিয়েছি|পাঠালাম|ধার)/gi,
+      '',
+    )
     .trim();
 
   return {
     entryKind,
     transcript,
-    operator: matchedOperator || operators[0]?.name || 'Ena',
+    operator: matchedOperator,
     coachNumber: matchedCoach,
     travelDate,
     fromPlace,
@@ -364,10 +529,11 @@ export function fallbackParseVoiceTranscript(
     tickets,
     totalTaka,
     cashReceived,
+    cashReceivedSpecified,
     due,
     expenseType,
     personName,
-    reason: entryKind === 'expense' ? cleanReason || transcript : '',
+    reason: entryKind === 'expense' && expenseType === 'expense' ? cleanReason || transcript : '',
     bikashNote: entryKind === 'bikash' ? cleanReason || transcript : '',
     amount: totalTaka || due,
   };
