@@ -1,4 +1,3 @@
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
@@ -13,7 +12,6 @@ export default defineConfig(() => {
     base,
     plugins: [
       react(),
-      tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -115,6 +113,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: 'chrome109',
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

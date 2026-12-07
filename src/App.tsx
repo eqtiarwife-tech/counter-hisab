@@ -363,7 +363,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-white border border-slate-300 rounded-2xl md:rounded-sm overflow-hidden shadow-sm">
-          <div className="px-6 py-4 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-2 border-amber-400 flex items-center justify-between gap-3">
+          <div className="px-6 py-4 counter-header-gradient border-b-2 border-amber-400 flex items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
                 কাউন্টার হিসাব নিকাশ
@@ -434,7 +434,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-24">
       {/* Mobile Sticky Top Bar */}
-      <header className="md:hidden sticky top-0 z-30 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-2 border-amber-400 shadow-md">
+      <header className="md:hidden sticky top-0 z-30 counter-header-gradient border-b-2 border-amber-400 shadow-md">
         <div className="px-3 py-2 flex items-center justify-between gap-2">
           <h1 className="text-xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] truncate">
             কাউন্টার হিসাব নিকাশ
@@ -464,7 +464,7 @@ export default function App() {
       </header>
 
       {/* Desktop Top Header — Money-themed Emerald Green & Gold Gradient (Preserved) */}
-      <header className="hidden md:block bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b-4 border-amber-400 shadow-md">
+      <header className="hidden md:block counter-header-gradient border-b-4 border-amber-400 shadow-md">
         <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-amber-200 drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]">
             কাউন্টার হিসাব নিকাশ

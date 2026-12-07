@@ -1,23 +1,43 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-@layer base {
-  body {
-    font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
-  }
+body {
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
 
-  input,
-  select,
-  textarea {
-    font-family: inherit;
-  }
+input,
+select,
+textarea {
+  font-family: inherit;
+}
 
-  .font-mono-num {
-    font-family: 'Plus Jakarta Sans', Arial, Helvetica, sans-serif;
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum" 1, "zero" 0;
-  }
+.font-mono-num {
+  font-family: 'Plus Jakarta Sans', Arial, Helvetica, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 0;
+}
+
+.counter-header-gradient {
+  background-color: #065f46;
+  background-image: linear-gradient(to right, #043927, #065f46, #92630a);
+}
+
+.counter-voice-panel-gradient {
+  background-color: #0f172a;
+  background-image: linear-gradient(to bottom, #0f172a, #020617);
+}
+
+.counter-speaking-orb-gradient {
+  background-color: #059669;
+  background-image: linear-gradient(to bottom right, #f59e0b, #059669);
+}
+
+.counter-listening-orb-gradient {
+  background-color: #0f766e;
+  background-image: linear-gradient(to bottom right, #10b981, #0f766e);
 }
 
 /* Excel-like crisp cell focus and scrollbars */

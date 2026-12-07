@@ -1140,15 +1140,15 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
       {/* Two-Way Bengali Gemini Live Voice Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-end md:items-center justify-center md:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
           <div className="bg-slate-900 text-white border-t md:border border-amber-400/50 rounded-t-3xl md:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden max-h-[92vh] flex flex-col">
             {/* Mobile Sheet Handle */}
-            <div className="md:hidden pt-2.5 pb-1 flex justify-center bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a]">
+            <div className="md:hidden pt-2.5 pb-1 flex justify-center counter-header-gradient">
               <div className="w-12 h-1.5 rounded-full bg-amber-200/70" />
             </div>
 
             {/* Header */}
-            <div className="px-4 py-3 bg-gradient-to-r from-[#043927] via-[#065f46] to-[#92630a] border-b border-amber-400/50 flex items-center justify-between gap-2 shrink-0">
+            <div className="px-4 py-3 counter-header-gradient border-b border-amber-400/50 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
                 <div className="min-w-0">
@@ -1191,7 +1191,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             </div>
 
             {/* Voice Orb & Animated Status */}
-            <div className="px-4 pt-6 pb-4 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 to-slate-950 shrink-0">
+            <div className="px-4 pt-6 pb-4 flex flex-col items-center justify-center counter-voice-panel-gradient shrink-0">
               <div className="relative flex items-center justify-center w-36 h-36">
                 {/* Outer animated wave rings */}
                 {(phase === 'listening' || phase === 'speaking') && (
@@ -1223,9 +1223,9 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                     phase === 'confirmed'
                       ? 'bg-emerald-600 border-emerald-200'
                       : phase === 'speaking'
-                        ? 'bg-gradient-to-br from-amber-500 to-emerald-600 border-amber-200'
+                        ? 'counter-speaking-orb-gradient border-amber-200'
                         : phase === 'listening'
-                          ? 'bg-gradient-to-br from-emerald-500 to-teal-700 border-emerald-200'
+                          ? 'counter-listening-orb-gradient border-emerald-200'
                           : phase === 'error'
                             ? 'bg-red-700 border-red-300'
                             : 'bg-slate-800 border-amber-400/60'
