@@ -1,0 +1,689 @@
+import React, { useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Settings,
+  Trash2,
+} from 'lucide-react';
+import { ExpensesGrid } from './components/ExpensesGrid';
+import { LiveSummary } from './components/LiveSummary';
+import { MonthlySummary } from './components/MonthlySummary';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsModal } from './components/SettingsModal';
+import { TicketSalesGrid } from './components/TicketSalesGrid';
+import { VoiceAssistant } from './components/VoiceAssistant';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  addDays,
+  formatDisplayDate,
+  getBusinessDate,
+} from './lib/businessDay';
+import { calculateRowCommission } from './lib/commission';
+import { auth } from './lib/firebase';
+import {
+  addExpenseRow,
+  addOrUpdateOperator,
+  addSaleRow,
+  clearBusinessDayData,
+  deleteCommissionOverride,
+  deleteExpenseRow,
+  deleteSaleRow,
+  ensureWorkspaceDefaults,
+  saveCommissionOverride,
+  saveDailyOpeningCash,
+  saveUserSettings,
+  subscribeCommissionOverrides,
+  subscribeDailyExpenses,
+  subscribeDailyMeta,
+  subscribeDailySales,
+  subscribeOperators,
+  subscribeUserSettings,
+  updateExpenseRow,
+  updateSaleRow,
+} from './lib/firestoreService';
+import {
+  DEFAULT_PLACES,
+  type BusOperator,
+  type CommissionOverride,
+  type DailyMeta,
+  type ExpenseEntry,
+  type TicketSale,
+  type UserSettings,
+} from './types/ledger';
+
+export default function App() {
+  const { isInstallable, install } = usePWAInstall();
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  // Email & Password login state (no public sign-up)
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  // Business day with automatic 2:00 AM rollover
+  const [currentBusinessDate, setCurrentBusinessDate] = useState<string>(() =>
+    getBusinessDate(new Date()),
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    getBusinessDate(new Date()),
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const freshBizDate = getBusinessDate(new Date());
+      setCurrentBusinessDate((prevBiz) => {
+        if (freshBizDate !== prevBiz) {
+          setSelectedDate((prevSel) => (prevSel === prevBiz ? freshBizDate : prevSel));
+          return freshBizDate;
+        }
+        return prevBiz;
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Firestore synced state
+  const [dataReady, setDataReady] = useState(false);
+  const [settings, setSettings] = useState<UserSettings>({
+    workspaceId: 'main',
+    showMonthlySummary: false,
+    places: DEFAULT_PLACES,
+  });
+  const [operators, setOperators] = useState<BusOperator[]>([]);
+  const [overrides, setOverrides] = useState<CommissionOverride[]>([]);
+  const [dailyMeta, setDailyMeta] = useState<DailyMeta>({
+    workspaceId: 'main',
+    businessDate: selectedDate,
+    openingCash: 0,
+    openingCashNote: '',
+  });
+  const [sales, setSales] = useState<TicketSale[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseEntry[]>([]);
+
+  // Opening cash local input state
+  const [openingCashInput, setOpeningCashInput] = useState('');
+  const [openingNoteInput, setOpeningNoteInput] = useState('');
+
+  // Modals & action state
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  // Auth subscription: strictly allow Email/Password sessions only
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      if (
+        nextUser &&
+        !nextUser.providerData.some((p) => p.providerId === 'password')
+      ) {
+        await signOut(auth);
+        setUser(null);
+        setAuthReady(true);
+        return;
+      }
+      setUser(nextUser);
+      if (nextUser) {
+        try {
+          await ensureWorkspaceDefaults(nextUser.uid);
+        } catch (err) {
+          console.error('Failed ensuring defaults:', err);
+        }
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // Shared real-time workspace collections (settings, operators, overrides)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const u1 = subscribeUserSettings(setSettings);
+    const u2 = subscribeOperators(setOperators);
+    const u3 = subscribeCommissionOverrides(setOverrides);
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, [authReady, user]);
+
+  // Day-scoped real-time Firestore listeners (instantly sync across all logged-in devices)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    setDataReady(false);
+    let metaDone = false;
+    let salesDone = false;
+    let expDone = false;
+    const checkReady = () => {
+      if (metaDone && salesDone && expDone) setDataReady(true);
+    };
+
+    const uMeta = subscribeDailyMeta(selectedDate, (meta) => {
+      setDailyMeta(meta);
+      setOpeningCashInput(meta.openingCash > 0 ? String(meta.openingCash) : '');
+      setOpeningNoteInput(meta.openingCashNote);
+      metaDone = true;
+      checkReady();
+    });
+    const uSales = subscribeDailySales(selectedDate, (rows) => {
+      setSales(rows);
+      salesDone = true;
+      checkReady();
+    });
+    const uExp = subscribeDailyExpenses(selectedDate, (rows) => {
+      setExpenses(rows);
+      expDone = true;
+      checkReady();
+    });
+
+    return () => {
+      uMeta();
+      uSales();
+      uExp();
+    };
+  }, [authReady, user, selectedDate]);
+
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginEmail.trim() || !loginPassword) {
+      setAuthError('Please enter both email and password.');
+      return;
+    }
+    setSigningIn(true);
+    setAuthError('');
+    try {
+      await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPassword);
+      setLoginPassword('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Login failed.';
+      if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
+        setAuthError('Incorrect email or password.');
+      } else if (msg.includes('operation-not-allowed')) {
+        setAuthError('Email/Password sign-in is not enabled in Firebase Console yet.');
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleAddOperator = async (name: string, defaultCommission = 50) => {
+    if (!user) return;
+    const exists = operators.some(
+      (o) => o.name.trim().toLowerCase() === name.trim().toLowerCase(),
+    );
+    if (exists) return;
+    await addOrUpdateOperator(user.uid, null, {
+      name: name.trim(),
+      coaches: [],
+      defaultCommission,
+    });
+  };
+
+  const handleAddCoach = async (operatorName: string, coach: string) => {
+    if (!user) return;
+    const cleanCoach = coach.trim();
+    if (!cleanCoach) return;
+    const op = operators.find(
+      (o) => o.name.trim().toLowerCase() === operatorName.trim().toLowerCase(),
+    );
+    if (op) {
+      if (op.coaches.some((c) => c.toLowerCase() === cleanCoach.toLowerCase())) return;
+      await addOrUpdateOperator(user.uid, op.id, {
+        name: op.name,
+        coaches: [...op.coaches, cleanCoach],
+        defaultCommission: op.defaultCommission,
+      });
+    } else {
+      await addOrUpdateOperator(user.uid, null, {
+        name: operatorName.trim() || 'Operator',
+        coaches: [cleanCoach],
+        defaultCommission: 50,
+      });
+    }
+  };
+
+  const handleAddPlace = async (place: string) => {
+    if (!user) return;
+    const clean = place.trim();
+    if (!clean) return;
+    if (settings.places.some((p) => p.toLowerCase() === clean.toLowerCase())) return;
+    await saveUserSettings(user.uid, {
+      showMonthlySummary: settings.showMonthlySummary,
+      places: [...settings.places, clean],
+    });
+  };
+
+  const handleRemovePlace = async (place: string) => {
+    if (!user) return;
+    await saveUserSettings(user.uid, {
+      showMonthlySummary: settings.showMonthlySummary,
+      places: settings.places.filter((p) => p !== place),
+    });
+  };
+
+  const handleSaveOpeningCash = async () => {
+    if (!user) return;
+    const amt = Math.max(0, Number(openingCashInput) || 0);
+    const note = openingNoteInput.trim();
+    if (amt === dailyMeta.openingCash && note === dailyMeta.openingCashNote) return;
+    await saveDailyOpeningCash(user.uid, selectedDate, amt, note);
+  };
+
+  const handleClearDay = async () => {
+    if (!user || clearing) return;
+    setClearing(true);
+    try {
+      await clearBusinessDayData(user.uid, selectedDate);
+      setConfirmClearOpen(false);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const handleUpdateOperatorCommission = async (op: BusOperator, rate: number) => {
+    if (!user) return;
+    await addOrUpdateOperator(user.uid, op.id, {
+      name: op.name,
+      coaches: op.coaches,
+      defaultCommission: rate,
+    });
+    for (const row of sales) {
+      if (row.operator.trim().toLowerCase() === op.name.trim().toLowerCase()) {
+        const nextOps = operators.map((o) =>
+          o.id === op.id ? { ...o, defaultCommission: rate } : o,
+        );
+        const nextComm = calculateRowCommission(
+          row.tickets,
+          row.operator,
+          row.coachNumber,
+          nextOps,
+          overrides,
+        );
+        if (nextComm !== row.commission) {
+          await updateSaleRow(user.uid, row.id, { commission: nextComm });
+        }
+      }
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="text-sm text-slate-600">Loading Tuhin Enterprise Hisab Nikash...</div>
+      </div>
+    );
+  }
+
+  // Login screen first — Email & Password only, no public sign-up
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white border border-slate-300 rounded-sm p-6 shadow-sm space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Tuhin Enterprise Hisab Nikash
+              </h1>
+              <p className="text-base font-medium text-emerald-800 mt-0.5">
+                তুহিন এন্টারপ্রাইজ হিসাব নিকাশ
+              </p>
+              <p className="text-sm text-slate-600 mt-2">
+                Sign in with your counter email and password.
+              </p>
+            </div>
+            <PWAInstallButton isInstallable={isInstallable} onInstall={install} />
+          </div>
+
+          <form onSubmit={(e) => void handleEmailLogin(e)} className="space-y-4">
+            <div>
+              <label htmlFor="login-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                Email
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="counter@example.com"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                Password
+              </label>
+              <input
+                id="login-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+
+            {authError && (
+              <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-700 rounded-sm">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-sm cursor-pointer disabled:opacity-60"
+            >
+              {signingIn ? 'Logging in...' : 'Login'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const isToday = selectedDate === currentBusinessDate;
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-24">
+      {/* Top Header */}
+      <header className="bg-white border-b border-slate-300">
+        <div className="max-w-[1440px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 whitespace-nowrap">
+              Tuhin Enterprise Hisab Nikash
+            </h1>
+            <span className="text-sm sm:text-base font-semibold text-emerald-800 whitespace-nowrap">
+              তুহিন এন্টারপ্রাইজ হিসাব নিকাশ
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden md:inline text-xs text-slate-600">
+              {user.email}
+            </span>
+            <PWAInstallButton isInstallable={isInstallable} onInstall={install} />
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="px-3 py-1.5 text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Settings className="w-4 h-4" />
+              Settings
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              className="px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 border border-slate-300 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-4 h-4" />
+              Logout
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content with generous >= 32px (36px / space-y-9) vertical gaps between sections */}
+      <div className="max-w-[1440px] mx-auto px-4 pt-6 space-y-9">
+        <div className="bg-white border border-slate-300 rounded-sm p-3 flex flex-wrap items-center justify-between gap-3">
+          {/* Date navigation */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedDate(addDays(selectedDate, -1))}
+              title="Previous business day"
+              aria-label="Previous day"
+              className="p-2 border border-slate-300 bg-slate-50 hover:bg-slate-100 rounded-sm cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                  setSelectedDate(e.target.value);
+                }
+              }}
+              aria-label="Select business day"
+              className="px-2.5 py-1.5 text-sm font-mono-num font-semibold border border-slate-300 rounded-sm bg-white outline-none focus:border-emerald-600"
+            />
+
+            <button
+              type="button"
+              onClick={() => setSelectedDate(addDays(selectedDate, 1))}
+              title="Next business day"
+              aria-label="Next day"
+              className="p-2 border border-slate-300 bg-slate-50 hover:bg-slate-100 rounded-sm cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            {!isToday && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(currentBusinessDate)}
+                className="px-3 py-1.5 text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 rounded-sm cursor-pointer whitespace-nowrap"
+              >
+                Back to Today
+              </button>
+            )}
+
+            <span className="text-sm font-medium text-slate-700 ml-1">
+              {isToday ? (
+                <span>
+                  <strong className="text-emerald-800">Today</strong> ({formatDisplayDate(selectedDate)}) · Day rolls at 2:00 AM
+                </span>
+              ) : (
+                <span>
+                  <strong className="text-amber-800">History</strong> ({formatDisplayDate(selectedDate)})
+                </span>
+              )}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setConfirmClearOpen(true)}
+            className="px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear today&apos;s data
+          </button>
+        </div>
+
+        {/* Opening Cash Separate Note */}
+        <div className="bg-amber-50/60 border border-amber-300 rounded-sm px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-semibold text-slate-900">
+              Opening Cash (Rubber Band Note — Kept Separate):
+            </span>
+            <div className="flex items-center border border-slate-300 bg-white rounded-sm overflow-hidden">
+              <span className="px-2 py-1 text-xs font-semibold bg-slate-100 border-r border-slate-300 text-slate-700">
+                ৳
+              </span>
+              <input
+                type="number"
+                min={0}
+                placeholder="0"
+                value={openingCashInput}
+                aria-label="Opening cash amount"
+                onChange={(e) => setOpeningCashInput(e.target.value)}
+                onBlur={() => void handleSaveOpeningCash()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="w-28 px-2 py-1 text-sm font-mono-num text-right outline-none"
+              />
+            </div>
+            <input
+              type="text"
+              placeholder="Note (e.g. tied with rubber band)"
+              value={openingNoteInput}
+              aria-label="Opening cash note"
+              onChange={(e) => setOpeningNoteInput(e.target.value)}
+              onBlur={() => void handleSaveOpeningCash()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-60 max-w-full px-2.5 py-1 text-sm bg-white border border-slate-300 rounded-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+          <span className="text-xs text-slate-600">
+            Separate note only — never added to sales or cash-in-hand totals
+          </span>
+        </div>
+
+        {/* Main Spreadsheets & Summary */}
+        {!dataReady ? (
+          <div className="bg-white border border-slate-300 rounded-sm p-6 text-sm text-slate-600">
+            Loading {formatDisplayDate(selectedDate)} ledger...
+          </div>
+        ) : (
+          <div className="space-y-9">
+            <TicketSalesGrid
+              sales={sales}
+              businessDate={selectedDate}
+              operators={operators}
+              overrides={overrides}
+              places={settings.places}
+              onAddSale={async (sale) => {
+                await addSaleRow(user.uid, sale);
+              }}
+              onUpdateSale={async (id, patch) => {
+                await updateSaleRow(user.uid, id, patch);
+              }}
+              onDeleteSale={async (id) => {
+                await deleteSaleRow(id);
+              }}
+              onAddOperator={(name) => handleAddOperator(name)}
+              onAddCoach={handleAddCoach}
+              onAddPlace={handleAddPlace}
+            />
+
+            <ExpensesGrid
+              expenses={expenses}
+              businessDate={selectedDate}
+              onAddExpense={async (exp) => {
+                await addExpenseRow(user.uid, exp);
+              }}
+              onUpdateExpense={async (id, patch) => {
+                await updateExpenseRow(user.uid, id, patch);
+              }}
+              onDeleteExpense={async (id) => {
+                await deleteExpenseRow(id);
+              }}
+            />
+
+            <LiveSummary
+              sales={sales}
+              expenses={expenses}
+              operators={operators}
+            />
+
+            {/* Monthly Summary: strictly hidden unless toggled ON in Settings */}
+            {settings.showMonthlySummary && (
+              <MonthlySummary
+                initialMonth={selectedDate.slice(0, 7)}
+                operators={operators}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Floating Draggable Microphone Voice Assistant */}
+      <VoiceAssistant
+        businessDate={selectedDate}
+        operators={operators}
+        overrides={overrides}
+        places={settings.places}
+        onConfirmSave={async (sale) => {
+          await addSaleRow(user.uid, sale);
+        }}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        operators={operators}
+        overrides={overrides}
+        onToggleMonthlySummary={async (enabled) => {
+          await saveUserSettings(user.uid, {
+            showMonthlySummary: enabled,
+            places: settings.places,
+          });
+        }}
+        onUpdateOperatorCommission={handleUpdateOperatorCommission}
+        onAddOperator={handleAddOperator}
+        onAddCoach={handleAddCoach}
+        onSaveOverride={async (overrideId, operatorName, coachNumber, rate) => {
+          await saveCommissionOverride(user.uid, overrideId, {
+            operatorName,
+            coachNumber,
+            rate,
+          });
+        }}
+        onDeleteOverride={async (overrideId) => {
+          await deleteCommissionOverride(overrideId);
+        }}
+        onAddPlace={handleAddPlace}
+        onRemovePlace={handleRemovePlace}
+      />
+
+      {/* Clear Today's Data Confirmation Dialog */}
+      {confirmClearOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-300 rounded-sm shadow-xl max-w-md w-full p-5 space-y-4">
+            <h2 className="text-base font-bold text-slate-900">
+              Clear {formatDisplayDate(selectedDate)} data?
+            </h2>
+            <p className="text-sm text-slate-600">
+              This will permanently remove all ticket sales, expenses, and the opening cash note for{' '}
+              <strong>{formatDisplayDate(selectedDate)}</strong>. All other days remain safely saved.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="px-3.5 py-1.5 text-sm font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-sm cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => void handleClearDay()}
+                className="px-4 py-1.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-sm cursor-pointer disabled:opacity-60"
+              >
+                {clearing ? 'Clearing...' : 'Yes, Clear This Day'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

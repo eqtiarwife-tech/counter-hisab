@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Shared counter preferences, places list, and monthly summary toggle.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "showMonthlySummary": {
+          "type": "boolean"
+        },
+        "places": {
+          "type": "array",
+          "description": "Saved origin and destination places (max 200)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "updatedBy", "showMonthlySummary", "places", "updatedAt"]
+    },
+    "BusOperator": {
+      "title": "BusOperator",
+      "description": "Bus operator configuration with coach numbers and default per-ticket commission.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "coaches": {
+          "type": "array",
+          "description": "List of coach numbers for this operator (max 300)."
+        },
+        "defaultCommission": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "updatedBy", "name", "coaches", "defaultCommission", "updatedAt"]
+    },
+    "CommissionOverride": {
+      "title": "CommissionOverride",
+      "description": "Coach-specific per-ticket commission override.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "coachNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "rate": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "updatedBy", "operatorName", "coachNumber", "rate", "updatedAt"]
+    },
+    "DailyMeta": {
+      "title": "DailyMeta",
+      "description": "Daily opening cash note kept separate from daily sales calculations.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "openingCash": {
+          "type": "number"
+        },
+        "openingCashNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "updatedBy", "businessDate", "openingCash", "openingCashNote", "updatedAt"]
+    },
+    "TicketSale": {
+      "title": "TicketSale",
+      "description": "Single spreadsheet row for a bus ticket sale.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "entryDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "operator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "coachNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "travelDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "fromPlace": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "toPlace": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "tickets": {
+          "type": "number"
+        },
+        "totalTaka": {
+          "type": "number"
+        },
+        "cashReceived": {
+          "type": "number"
+        },
+        "due": {
+          "type": "number"
+        },
+        "commission": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "updatedBy",
+        "businessDate",
+        "entryDate",
+        "operator",
+        "coachNumber",
+        "travelDate",
+        "fromPlace",
+        "toPlace",
+        "tickets",
+        "totalTaka",
+        "cashReceived",
+        "due",
+        "commission",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseEntry": {
+      "title": "ExpenseEntry",
+      "description": "Expense or person money given/taken record.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["expense", "given", "taken"],
+          "maxLength": 20
+        },
+        "amount": {
+          "type": "number"
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "updatedBy",
+        "businessDate",
+        "entryType",
+        "amount",
+        "personName",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Shared counter preferences document (main)."
+    },
+    "/workspaces/{workspaceId}/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/BusOperator" },
+      "description": "Bus operators and their saved coach lists."
+    },
+    "/workspaces/{workspaceId}/commissionOverrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/CommissionOverride" },
+      "description": "Per-coach commission rate overrides."
+    },
+    "/workspaces/{workspaceId}/dailyMeta/{businessDate}": {
+      "schema": { "$ref": "#/entities/DailyMeta" },
+      "description": "Daily separate opening cash note."
+    },
+    "/workspaces/{workspaceId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/TicketSale" },
+      "description": "Ticket sale spreadsheet rows."
+    },
+    "/workspaces/{workspaceId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseEntry" },
+      "description": "Daily expense and person-ledger rows."
+    }
+  }
+}

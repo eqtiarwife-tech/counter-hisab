@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  .font-mono-num {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Excel-like crisp cell focus and scrollbars */
+.excel-grid-scroll::-webkit-scrollbar {
+  height: 10px;
+  width: 10px;
+}
+
+.excel-grid-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.excel-grid-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+.excel-grid-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

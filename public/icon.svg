@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#047857"/>
+  <!-- Bus / Ledger frame -->
+  <rect x="104" y="104" width="304" height="272" rx="40" fill="#ffffff"/>
+  <!-- Top bus destination / ledger header band -->
+  <rect x="132" y="132" width="248" height="44" rx="12" fill="#d1fae5"/>
+  <!-- Windshield / Spreadsheet grid lines -->
+  <rect x="132" y="196" width="114" height="72" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="10"/>
+  <rect x="266" y="196" width="114" height="72" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="10"/>
+  <!-- Ledger / Bus grille lines -->
+  <rect x="132" y="290" width="248" height="16" rx="8" fill="#047857"/>
+  <rect x="132" y="322" width="160" height="16" rx="8" fill="#10b981"/>
+  <!-- Bus wheels / Bottom accents -->
+  <rect x="136" y="376" width="56" height="32" rx="12" fill="#064e3b"/>
+  <rect x="320" y="376" width="56" height="32" rx="12" fill="#064e3b"/>
+  <!-- Headlights -->
+  <circle cx="356" cy="330" r="14" fill="#f59e0b"/>
+</svg>

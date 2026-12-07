@@ -1,0 +1,762 @@
+import React, { useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
+import { calculateRowCommission } from '../lib/commission';
+import { formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import type { BusOperator, CommissionOverride, TicketSale } from '../types/ledger';
+import { ExcelComboboxCell } from './ExcelComboboxCell';
+
+interface TicketSalesGridProps {
+  sales: TicketSale[];
+  businessDate: string;
+  operators: BusOperator[];
+  overrides: CommissionOverride[];
+  places: string[];
+  onAddSale: (
+    sale: Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
+  ) => Promise<void>;
+  onUpdateSale: (
+    saleId: string,
+    patch: Partial<Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>>,
+  ) => Promise<void>;
+  onDeleteSale: (saleId: string) => Promise<void>;
+  onAddOperator: (name: string) => Promise<void>;
+  onAddCoach: (operatorName: string, coach: string) => Promise<void>;
+  onAddPlace: (place: string) => Promise<void>;
+}
+
+interface DraftRow {
+  operator: string;
+  coachNumber: string;
+  travelDate: string;
+  fromPlace: string;
+  toPlace: string;
+  tickets: string;
+  totalTaka: string;
+  cashReceived: string;
+  due: string;
+}
+
+const EDITABLE_COLS = [
+  'operator',
+  'coachNumber',
+  'travelDate',
+  'fromPlace',
+  'toPlace',
+  'tickets',
+  'totalTaka',
+  'cashReceived',
+  'due',
+] as const;
+
+type EditableCol = (typeof EDITABLE_COLS)[number];
+
+export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
+  sales,
+  businessDate,
+  operators,
+  overrides,
+  places,
+  onAddSale,
+  onUpdateSale,
+  onDeleteSale,
+  onAddOperator,
+  onAddCoach,
+  onAddPlace,
+}) => {
+  const defaultOperator = operators[0]?.name || 'Ena';
+
+  const makeEmptyDraft = (opName = defaultOperator): DraftRow => ({
+    operator: opName,
+    coachNumber: '',
+    travelDate: businessDate,
+    fromPlace: '',
+    toPlace: '',
+    tickets: '',
+    totalTaka: '',
+    cashReceived: '',
+    due: '0',
+  });
+
+  const [draft, setDraft] = useState<DraftRow>(() => makeEmptyDraft());
+  const draftRef = useRef<DraftRow>(draft);
+  const updateDraft = (updater: (prev: DraftRow) => DraftRow) => {
+    const next = updater(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  const [savingNew, setSavingNew] = useState(false);
+
+  const [editingValues, setEditingValues] = useState<
+    Record<string, Partial<Record<EditableCol, string>>>
+  >({});
+  const editingRef = useRef<Record<string, Partial<Record<EditableCol, string>>>>({});
+
+  const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const setCellRef = (rowKey: string, col: EditableCol) => (el: HTMLInputElement | null) => {
+    cellRefs.current[`${rowKey}:${col}`] = el;
+  };
+
+  const focusCell = (rowKey: string, col: EditableCol) => {
+    const el = cellRefs.current[`${rowKey}:${col}`];
+    if (el) {
+      el.focus();
+      el.select?.();
+    }
+  };
+
+  const focusNextCol = (rowKey: string, currentCol: EditableCol) => {
+    const idx = EDITABLE_COLS.indexOf(currentCol);
+    if (idx >= 0 && idx < EDITABLE_COLS.length - 1) {
+      focusCell(rowKey, EDITABLE_COLS[idx + 1]);
+    }
+  };
+
+  const getCoachesForOperator = (opName: string): string[] => {
+    const found = operators.find(
+      (o) => o.name.trim().toLowerCase() === opName.trim().toLowerCase(),
+    );
+    return found ? found.coaches : [];
+  };
+
+  const operatorNames = operators.map((o) => o.name);
+
+  const commitDraftRow = async () => {
+    if (savingNew) return;
+    const d = draftRef.current;
+    const ticketsNum = Number(d.tickets) || 0;
+    const totalNum = Number(d.totalTaka) || 0;
+    const cashNum = d.cashReceived === '' ? 0 : Number(d.cashReceived) || 0;
+    const dueNum = d.due === '' ? 0 : Number(d.due) || 0;
+
+    if (
+      !d.operator.trim() ||
+      (ticketsNum <= 0 &&
+        totalNum <= 0 &&
+        cashNum <= 0 &&
+        dueNum === 0 &&
+        !d.coachNumber.trim() &&
+        !d.fromPlace.trim() &&
+        !d.toPlace.trim())
+    ) {
+      return;
+    }
+
+    const commissionNum = calculateRowCommission(
+      ticketsNum,
+      d.operator,
+      d.coachNumber,
+      operators,
+      overrides,
+    );
+
+    setSavingNew(true);
+    try {
+      await onAddSale({
+        businessDate,
+        entryDate: formatEntryTimestamp(new Date()),
+        operator: d.operator.trim(),
+        coachNumber: d.coachNumber.trim(),
+        travelDate: d.travelDate || businessDate,
+        fromPlace: d.fromPlace.trim(),
+        toPlace: d.toPlace.trim(),
+        tickets: ticketsNum,
+        totalTaka: totalNum,
+        cashReceived: cashNum,
+        due: dueNum,
+        commission: commissionNum,
+      });
+      const reset = makeEmptyDraft(d.operator || defaultOperator);
+      draftRef.current = reset;
+      setDraft(reset);
+      requestAnimationFrame(() => focusCell('new', 'operator'));
+    } finally {
+      setSavingNew(false);
+    }
+  };
+
+  const getRowFieldVal = (row: TicketSale, col: EditableCol): string => {
+    const override = editingValues[row.id]?.[col];
+    if (override !== undefined) return override;
+    if (col === 'tickets') return String(row.tickets);
+    if (col === 'totalTaka') return String(row.totalTaka);
+    if (col === 'cashReceived') return String(row.cashReceived);
+    if (col === 'due') return String(row.due);
+    return String(row[col] ?? '');
+  };
+
+  const getRowFieldValSync = (row: TicketSale, col: EditableCol): string => {
+    const override = editingRef.current[row.id]?.[col];
+    if (override !== undefined) return override;
+    if (col === 'tickets') return String(row.tickets);
+    if (col === 'totalTaka') return String(row.totalTaka);
+    if (col === 'cashReceived') return String(row.cashReceived);
+    if (col === 'due') return String(row.due);
+    return String(row[col] ?? '');
+  };
+
+  const setRowFieldDraft = (rowId: string, col: EditableCol, val: string) => {
+    const nextRow = { ...(editingRef.current[rowId] || {}), [col]: val };
+    const nextAll = { ...editingRef.current, [rowId]: nextRow };
+    editingRef.current = nextAll;
+    setEditingValues(nextAll);
+  };
+
+  const clearRowFieldDraft = (rowId: string, col?: EditableCol) => {
+    if (!editingRef.current[rowId]) return;
+    const nextAll = { ...editingRef.current };
+    if (col) {
+      const nextRow = { ...nextAll[rowId] };
+      delete nextRow[col];
+      if (Object.keys(nextRow).length === 0) {
+        delete nextAll[rowId];
+      } else {
+        nextAll[rowId] = nextRow;
+      }
+    } else {
+      delete nextAll[rowId];
+    }
+    editingRef.current = nextAll;
+    setEditingValues(nextAll);
+  };
+
+  const commitExistingCell = async (row: TicketSale, col: EditableCol, directValue?: string) => {
+    const rawVal = directValue !== undefined ? directValue : getRowFieldValSync(row, col);
+    clearRowFieldDraft(row.id, col);
+
+    const nextOperator = col === 'operator' ? rawVal.trim() : row.operator;
+    const nextCoach = col === 'coachNumber' ? rawVal.trim() : row.coachNumber;
+    const nextTravelDate = col === 'travelDate' ? (rawVal || row.travelDate) : row.travelDate;
+    const nextFrom = col === 'fromPlace' ? rawVal.trim() : row.fromPlace;
+    const nextTo = col === 'toPlace' ? rawVal.trim() : row.toPlace;
+    const nextTickets = col === 'tickets' ? Math.max(0, Number(rawVal) || 0) : row.tickets;
+    const nextTotal = col === 'totalTaka' ? Math.max(0, Number(rawVal) || 0) : row.totalTaka;
+    const nextCash = col === 'cashReceived' ? Math.max(0, Number(rawVal) || 0) : row.cashReceived;
+    const nextDue = col === 'due' ? (Number(rawVal) || 0) : row.due;
+
+    const patch: Partial<TicketSale> = {};
+    if (col === 'operator' && nextOperator !== row.operator) patch.operator = nextOperator;
+    if (col === 'coachNumber' && nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
+    if (col === 'travelDate' && nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
+    if (col === 'fromPlace' && nextFrom !== row.fromPlace) patch.fromPlace = nextFrom;
+    if (col === 'toPlace' && nextTo !== row.toPlace) patch.toPlace = nextTo;
+    if (col === 'tickets' && nextTickets !== row.tickets) patch.tickets = nextTickets;
+    if (col === 'totalTaka' && nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
+    if (col === 'cashReceived' && nextCash !== row.cashReceived) patch.cashReceived = nextCash;
+    if (col === 'due' && nextDue !== row.due) patch.due = nextDue;
+
+    if (Object.keys(patch).length === 0) return;
+
+    patch.commission = calculateRowCommission(
+      nextTickets,
+      nextOperator,
+      nextCoach,
+      operators,
+      overrides,
+    );
+
+    await onUpdateSale(row.id, patch);
+  };
+
+  // Save all pending edits in an existing row immediately on Enter, then move to new row
+  const commitExistingRowAndMoveToNew = async (row: TicketSale) => {
+    const pending = editingRef.current[row.id];
+    if (pending) {
+      const nextOperator = (pending.operator ?? row.operator).trim();
+      const nextCoach = (pending.coachNumber ?? row.coachNumber).trim();
+      const nextTravelDate = pending.travelDate || row.travelDate;
+      const nextFrom = (pending.fromPlace ?? row.fromPlace).trim();
+      const nextTo = (pending.toPlace ?? row.toPlace).trim();
+      const nextTickets =
+        pending.tickets !== undefined ? Math.max(0, Number(pending.tickets) || 0) : row.tickets;
+      const nextTotal =
+        pending.totalTaka !== undefined ? Math.max(0, Number(pending.totalTaka) || 0) : row.totalTaka;
+      const nextCash =
+        pending.cashReceived !== undefined
+          ? Math.max(0, Number(pending.cashReceived) || 0)
+          : row.cashReceived;
+      const nextDue =
+        pending.due !== undefined ? Number(pending.due) || 0 : row.due;
+
+      clearRowFieldDraft(row.id);
+
+      const patch: Partial<TicketSale> = {};
+      if (nextOperator !== row.operator) patch.operator = nextOperator;
+      if (nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
+      if (nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
+      if (nextFrom !== row.fromPlace) patch.fromPlace = nextFrom;
+      if (nextTo !== row.toPlace) patch.toPlace = nextTo;
+      if (nextTickets !== row.tickets) patch.tickets = nextTickets;
+      if (nextTotal !== row.totalTaka) patch.totalTaka = nextTotal;
+      if (nextCash !== row.cashReceived) patch.cashReceived = nextCash;
+      if (nextDue !== row.due) patch.due = nextDue;
+
+      if (Object.keys(patch).length > 0) {
+        patch.commission = calculateRowCommission(
+          nextTickets,
+          nextOperator,
+          nextCoach,
+          operators,
+          overrides,
+        );
+        await onUpdateSale(row.id, patch);
+      }
+    }
+    requestAnimationFrame(() => focusCell('new', 'operator'));
+  };
+
+  const draftTickets = Number(draft.tickets) || 0;
+  const draftCommission = calculateRowCommission(
+    draftTickets,
+    draft.operator,
+    draft.coachNumber,
+    operators,
+    overrides,
+  );
+
+  return (
+    <section className="bg-white border border-slate-300 rounded-sm overflow-hidden">
+      <div className="px-3 py-2 bg-slate-100 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-slate-900">
+          Ticket Sales Sheet
+        </h2>
+        <span className="text-xs text-slate-600">
+          Tab = next cell · Enter = save &amp; go to new row · {sales.length} {sales.length === 1 ? 'entry' : 'entries'}
+        </span>
+      </div>
+
+      <div className="overflow-x-auto excel-grid-scroll">
+        <table className="w-full border-collapse text-left min-w-[1160px]">
+          <thead>
+            <tr className="bg-[#F1F5F9] border-b border-slate-300 text-[13px] font-semibold text-slate-800">
+              <th className="w-10 px-2 py-2 text-center border-r border-slate-300">#</th>
+              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Date of entry</th>
+              <th className="w-36 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Operator</th>
+              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Coach number</th>
+              <th className="w-36 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">Travel date</th>
+              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">From</th>
+              <th className="w-32 px-2.5 py-2 border-r border-slate-300 whitespace-nowrap">To</th>
+              <th className="w-20 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Tickets</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Total taka</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Cash received</th>
+              <th className="w-24 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Due</th>
+              <th className="w-28 px-2.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">Commission</th>
+              <th className="w-12 px-2 py-2 text-center" aria-label="Actions"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {sales.map((row, idx) => {
+              const rowCoaches = getCoachesForOperator(
+                getRowFieldVal(row, 'operator'),
+              );
+              const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
+              const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
+              const liveCommission = calculateRowCommission(
+                liveTickets,
+                getRowFieldVal(row, 'operator'),
+                getRowFieldVal(row, 'coachNumber'),
+                operators,
+                overrides,
+              );
+
+              return (
+                <tr
+                  key={row.id}
+                  className="border-b border-slate-200 hover:bg-slate-50/80 h-10"
+                >
+                  <td className="px-2 py-1 text-center text-xs text-slate-500 font-mono-num bg-slate-50 border-r border-slate-200">
+                    {idx + 1}
+                  </td>
+
+                  <td className="px-2.5 py-1 text-[13px] text-slate-600 border-r border-slate-200 whitespace-nowrap font-mono-num">
+                    {row.entryDate}
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <ExcelComboboxCell
+                      value={getRowFieldVal(row, 'operator')}
+                      options={operatorNames}
+                      addLabel="Add new operator"
+                      ariaLabel="Operator"
+                      inputRef={setCellRef(row.id, 'operator')}
+                      onChange={(val) => {
+                        setRowFieldDraft(row.id, 'operator', val);
+                        void commitExistingCell(row, 'operator', val);
+                      }}
+                      onAddNewOption={onAddOperator}
+                      onNavigateNext={() => focusNextCol(row.id, 'operator')}
+                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <ExcelComboboxCell
+                      value={getRowFieldVal(row, 'coachNumber')}
+                      options={rowCoaches}
+                      addLabel="Add new coach"
+                      ariaLabel="Coach number"
+                      inputRef={setCellRef(row.id, 'coachNumber')}
+                      onChange={(val) => {
+                        setRowFieldDraft(row.id, 'coachNumber', val);
+                        void commitExistingCell(row, 'coachNumber', val);
+                      }}
+                      onAddNewOption={(coach) =>
+                        onAddCoach(getRowFieldVal(row, 'operator'), coach)
+                      }
+                      onNavigateNext={() => focusNextCol(row.id, 'coachNumber')}
+                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'travelDate')}
+                      type="date"
+                      value={getRowFieldVal(row, 'travelDate')}
+                      aria-label="Travel date"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRowFieldDraft(row.id, 'travelDate', val);
+                        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                          void commitExistingCell(row, 'travelDate', val);
+                        }
+                      }}
+                      onBlur={() => void commitExistingCell(row, 'travelDate')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2 py-1 text-[13px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <ExcelComboboxCell
+                      value={getRowFieldVal(row, 'fromPlace')}
+                      options={places}
+                      addLabel="Add new place"
+                      ariaLabel="From place"
+                      inputRef={setCellRef(row.id, 'fromPlace')}
+                      onChange={(val) => {
+                        setRowFieldDraft(row.id, 'fromPlace', val);
+                        void commitExistingCell(row, 'fromPlace', val);
+                      }}
+                      onAddNewOption={onAddPlace}
+                      onNavigateNext={() => focusNextCol(row.id, 'fromPlace')}
+                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <ExcelComboboxCell
+                      value={getRowFieldVal(row, 'toPlace')}
+                      options={places}
+                      addLabel="Add new place"
+                      ariaLabel="To place"
+                      inputRef={setCellRef(row.id, 'toPlace')}
+                      onChange={(val) => {
+                        setRowFieldDraft(row.id, 'toPlace', val);
+                        void commitExistingCell(row, 'toPlace', val);
+                      }}
+                      onAddNewOption={onAddPlace}
+                      onNavigateNext={() => focusNextCol(row.id, 'toPlace')}
+                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'tickets')}
+                      type="number"
+                      min={0}
+                      value={getRowFieldVal(row, 'tickets')}
+                      aria-label="Tickets"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setRowFieldDraft(row.id, 'tickets', e.target.value)}
+                      onBlur={() => void commitExistingCell(row, 'tickets')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'totalTaka')}
+                      type="number"
+                      min={0}
+                      value={getRowFieldVal(row, 'totalTaka')}
+                      aria-label="Total taka"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setRowFieldDraft(row.id, 'totalTaka', e.target.value)}
+                      onBlur={() => void commitExistingCell(row, 'totalTaka')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'cashReceived')}
+                      type="number"
+                      min={0}
+                      value={getRowFieldVal(row, 'cashReceived')}
+                      aria-label="Cash received"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setRowFieldDraft(row.id, 'cashReceived', e.target.value)}
+                      onBlur={() => void commitExistingCell(row, 'cashReceived')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                    />
+                  </td>
+
+                  {/* Manual Due field */}
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'due')}
+                      type="number"
+                      value={getRowFieldVal(row, 'due')}
+                      aria-label="Due"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setRowFieldDraft(row.id, 'due', e.target.value)}
+                      onBlur={() => void commitExistingCell(row, 'due')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
+                        liveDueNum > 0 ? 'text-red-700 font-semibold' : 'text-slate-800'
+                      }`}
+                    />
+                  </td>
+
+                  <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-emerald-800 border-r border-slate-200 bg-slate-50/60">
+                    {formatTaka(liveCommission)}
+                  </td>
+
+                  <td className="px-1 py-1 text-center">
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteSale(row.id)}
+                      title="Delete row"
+                      aria-label="Delete row"
+                      className="p-1.5 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+
+            {/* Always-ready empty entry row at the bottom */}
+            <tr className="bg-emerald-50/25 border-b border-slate-300 h-11">
+              <td className="px-2 py-1 text-center text-xs font-bold text-emerald-700 bg-emerald-50/60 border-r border-slate-300">
+                +
+              </td>
+
+              <td className="px-2.5 py-1 text-[13px] text-slate-400 border-r border-slate-300 whitespace-nowrap font-mono-num">
+                {savingNew ? 'Saving...' : 'Auto'}
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <ExcelComboboxCell
+                  value={draft.operator}
+                  options={operatorNames}
+                  placeholder="Operator"
+                  addLabel="Add new operator"
+                  ariaLabel="New row operator"
+                  inputRef={setCellRef('new', 'operator')}
+                  onChange={(val) =>
+                    updateDraft((d) => ({ ...d, operator: val, coachNumber: '' }))
+                  }
+                  onAddNewOption={onAddOperator}
+                  onNavigateNext={() => focusNextCol('new', 'operator')}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <ExcelComboboxCell
+                  value={draft.coachNumber}
+                  options={getCoachesForOperator(draft.operator)}
+                  placeholder="Coach"
+                  addLabel="Add new coach"
+                  ariaLabel="New row coach number"
+                  inputRef={setCellRef('new', 'coachNumber')}
+                  onChange={(val) => updateDraft((d) => ({ ...d, coachNumber: val }))}
+                  onAddNewOption={(coach) => onAddCoach(draftRef.current.operator, coach)}
+                  onNavigateNext={() => focusNextCol('new', 'coachNumber')}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'travelDate')}
+                  type="date"
+                  value={draft.travelDate}
+                  aria-label="New row travel date"
+                  onChange={(e) => updateDraft((d) => ({ ...d, travelDate: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2 py-1 text-[13px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <ExcelComboboxCell
+                  value={draft.fromPlace}
+                  options={places}
+                  placeholder="From"
+                  addLabel="Add new place"
+                  ariaLabel="New row from place"
+                  inputRef={setCellRef('new', 'fromPlace')}
+                  onChange={(val) => updateDraft((d) => ({ ...d, fromPlace: val }))}
+                  onAddNewOption={onAddPlace}
+                  onNavigateNext={() => focusNextCol('new', 'fromPlace')}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <ExcelComboboxCell
+                  value={draft.toPlace}
+                  options={places}
+                  placeholder="To"
+                  addLabel="Add new place"
+                  ariaLabel="New row to place"
+                  inputRef={setCellRef('new', 'toPlace')}
+                  onChange={(val) => updateDraft((d) => ({ ...d, toPlace: val }))}
+                  onAddNewOption={onAddPlace}
+                  onNavigateNext={() => focusNextCol('new', 'toPlace')}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'tickets')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.tickets}
+                  aria-label="New row tickets"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => updateDraft((d) => ({ ...d, tickets: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'totalTaka')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.totalTaka}
+                  aria-label="New row total taka"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => updateDraft((d) => ({ ...d, totalTaka: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'cashReceived')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.cashReceived}
+                  aria-label="New row cash received"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => updateDraft((d) => ({ ...d, cashReceived: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-900 outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600"
+                />
+              </td>
+
+              {/* Manual Due input (always starts at 0, never auto-calculated) */}
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'due')}
+                  type="number"
+                  value={draft.due}
+                  aria-label="New row due"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => updateDraft((d) => ({ ...d, due: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-emerald-50/70 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
+                    Number(draft.due) > 0 ? 'text-red-700 font-semibold' : 'text-slate-800'
+                  }`}
+                />
+              </td>
+
+              <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-emerald-700 border-r border-slate-300 bg-slate-50/60">
+                {formatTaka(draftCommission)}
+              </td>
+
+              <td className="px-1 py-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => void commitDraftRow()}
+                  disabled={savingNew}
+                  title="Save row (Enter)"
+                  className="px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 rounded cursor-pointer"
+                >
+                  Save
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+};

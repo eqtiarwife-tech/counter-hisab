@@ -1,0 +1,283 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives: only logged-in Firebase Auth users can read and write
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorkspace(workspaceId) {
+      return isValidId(workspaceId) && workspaceId == 'main';
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprints
+    function isValidSettings(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.showMonthlySummary is bool
+        && data.places is list
+        && data.places.size() <= 200
+        && (data.places.size() == 0 || (data.places[0] is string && data.places[0].size() <= 80))
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOperator(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt'])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1 && data.name.size() <= 80
+        && data.coaches is list
+        && data.coaches.size() <= 300
+        && (data.coaches.size() == 0 || (data.coaches[0] is string && data.coaches[0].size() <= 40))
+        && data.defaultCommission is number
+        && data.defaultCommission >= 0 && data.defaultCommission <= 100000
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCommissionOverride(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt'])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.operatorName is string
+        && data.operatorName.size() >= 1 && data.operatorName.size() <= 80
+        && data.coachNumber is string
+        && data.coachNumber.size() >= 1 && data.coachNumber.size() <= 40
+        && data.rate is number
+        && data.rate >= 0 && data.rate <= 100000
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDailyMeta(data, workspaceId, businessDate) {
+      return data.keys().hasAll(['workspaceId', 'updatedBy', 'businessDate', 'openingCash', 'openingCashNote', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'businessDate', 'openingCash', 'openingCashNote', 'updatedAt'])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && isValidDateStr(data.businessDate)
+        && data.businessDate == businessDate
+        && data.openingCash is number
+        && data.openingCash >= 0 && data.openingCash <= 100000000
+        && data.openingCashNote is string
+        && data.openingCashNote.size() <= 200
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTicketSale(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
+          'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
+          'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
+          'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
+          'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && isValidDateStr(data.businessDate)
+        && data.entryDate is string
+        && data.entryDate.size() >= 1 && data.entryDate.size() <= 40
+        && data.operator is string
+        && data.operator.size() >= 1 && data.operator.size() <= 80
+        && data.coachNumber is string
+        && data.coachNumber.size() <= 40
+        && isValidDateStr(data.travelDate)
+        && data.fromPlace is string
+        && data.fromPlace.size() <= 80
+        && data.toPlace is string
+        && data.toPlace.size() <= 80
+        && data.tickets is number
+        && data.tickets >= 0 && data.tickets <= 10000
+        && data.totalTaka is number
+        && data.totalTaka >= 0 && data.totalTaka <= 100000000
+        && data.cashReceived is number
+        && data.cashReceived >= 0 && data.cashReceived <= 100000000
+        && data.due is number
+        && data.due >= -100000000 && data.due <= 100000000
+        && data.commission is number
+        && data.commission >= 0 && data.commission <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExpenseEntry(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryType', 'amount', 'personName',
+          'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'updatedBy', 'businessDate', 'entryType', 'amount', 'personName',
+          'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId is string
+        && data.workspaceId.size() <= 64
+        && data.workspaceId == workspaceId
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && isValidDateStr(data.businessDate)
+        && data.entryType is string
+        && data.entryType.size() <= 20
+        && data.entryType in ['expense', 'given', 'taken']
+        && data.amount is number
+        && data.amount >= 0 && data.amount <= 100000000
+        && data.personName is string
+        && data.personName.size() <= 120
+        && data.reason is string
+        && data.reason.size() <= 250
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Connection test document for startup verification (read-only)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // Shared Workspace Settings
+    match /workspaces/{workspaceId}/settings/{settingId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main' && isSignedIn();
+      allow list: if false;
+      allow create: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
+        && isSignedIn() && isValidSettings(incoming(), workspaceId);
+      allow update: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
+        && isSignedIn() && isValidSettings(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Bus Operators
+    match /workspaces/{workspaceId}/operators/{operatorId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(operatorId) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidId(operatorId)
+        && isSignedIn() && isValidOperator(incoming(), workspaceId);
+      allow update: if isValidWorkspace(workspaceId) && isValidId(operatorId)
+        && isSignedIn() && isValidOperator(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt']);
+      allow delete: if isValidWorkspace(workspaceId) && isValidId(operatorId) && isSignedIn();
+    }
+
+    // Commission Overrides
+    match /workspaces/{workspaceId}/commissionOverrides/{overrideId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(overrideId) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidId(overrideId)
+        && isSignedIn() && isValidCommissionOverride(incoming(), workspaceId);
+      allow update: if isValidWorkspace(workspaceId) && isValidId(overrideId)
+        && isSignedIn() && isValidCommissionOverride(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'operatorName', 'coachNumber', 'rate', 'updatedAt']);
+      allow delete: if isValidWorkspace(workspaceId) && isValidId(overrideId) && isSignedIn();
+    }
+
+    // Daily Opening Cash Note
+    match /workspaces/{workspaceId}/dailyMeta/{businessDate} {
+      allow get: if isValidWorkspace(workspaceId) && isValidDateStr(businessDate) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidDateStr(businessDate)
+        && isSignedIn() && isValidDailyMeta(incoming(), workspaceId, businessDate);
+      allow update: if isValidWorkspace(workspaceId) && isValidDateStr(businessDate)
+        && isSignedIn() && isValidDailyMeta(incoming(), workspaceId, businessDate)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().businessDate == existing().businessDate
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'openingCash', 'openingCashNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Ticket Sales
+    match /workspaces/{workspaceId}/sales/{saleId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(saleId) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidId(saleId)
+        && isSignedIn()
+        && isValidTicketSale(incoming(), workspaceId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidWorkspace(workspaceId) && isValidId(saleId)
+        && isSignedIn()
+        && isValidTicketSale(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber', 'travelDate',
+          'fromPlace', 'toPlace', 'tickets', 'totalTaka', 'cashReceived',
+          'due', 'commission', 'updatedAt'
+        ]);
+      allow delete: if isValidWorkspace(workspaceId) && isValidId(saleId) && isSignedIn();
+    }
+
+    // Expenses & Person Money Given/Taken
+    match /workspaces/{workspaceId}/expenses/{expenseId} {
+      allow get: if isValidWorkspace(workspaceId) && isValidId(expenseId) && isSignedIn();
+      allow list: if isValidWorkspace(workspaceId) && isSignedIn() && existing().workspaceId == 'main';
+      allow create: if isValidWorkspace(workspaceId) && isValidId(expenseId)
+        && isSignedIn()
+        && isValidExpenseEntry(incoming(), workspaceId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidWorkspace(workspaceId) && isValidId(expenseId)
+        && isSignedIn()
+        && isValidExpenseEntry(incoming(), workspaceId)
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedBy', 'businessDate', 'entryType', 'amount', 'personName', 'reason', 'updatedAt'
+        ]);
+      allow delete: if isValidWorkspace(workspaceId) && isValidId(expenseId) && isSignedIn();
+    }
+  }
+}
