@@ -2,6 +2,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -25,6 +26,8 @@ import {
   type ExpenseEntry,
   type TicketSale,
   type UserSettings,
+  type RouteFare,
+  type RouteFares,
 } from '../types/ledger';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
@@ -50,6 +53,31 @@ function clampNum(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
+function parseRouteFares(value: unknown): RouteFares {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+
+  const parsed: RouteFares = {};
+  for (const [operator, coachValue] of Object.entries(value)) {
+    if (typeof coachValue !== 'object' || coachValue === null || Array.isArray(coachValue)) continue;
+    const coaches: Record<string, RouteFare[]> = {};
+    for (const [coach, fareValue] of Object.entries(coachValue)) {
+      if (!Array.isArray(fareValue)) continue;
+      coaches[coach] = fareValue.flatMap((entry): RouteFare[] => {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return [];
+        const record = entry as Record<string, unknown>;
+        if (typeof record.destination !== 'string') return [];
+        const fare = record.fare;
+        const destination = clampStr(record.destination, 80);
+        return destination && typeof fare === 'number' && Number.isFinite(fare) && fare >= 0
+          ? [{ destination, fare }]
+          : [];
+      });
+    }
+    parsed[operator] = coaches;
+  }
+  return parsed;
+}
+
 export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
   const settingsPath = `workspaces/${WORKSPACE_ID}/settings/main`;
   const settingsRef = doc(db, settingsPath);
@@ -62,6 +90,7 @@ export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
         showMonthlySummary: false,
         places: DEFAULT_PLACES,
         operatorPlaces: {},
+        routeFares: {},
         updatedAt: serverTimestamp(),
       });
     }
@@ -128,6 +157,7 @@ export function subscribeUserSettings(
                   ),
                 )
               : {},
+          routeFares: parseRouteFares(d.routeFares),
         });
       } else {
         onData({
@@ -135,6 +165,7 @@ export function subscribeUserSettings(
           showMonthlySummary: false,
           places: DEFAULT_PLACES,
           operatorPlaces: {},
+          routeFares: {},
         });
       }
     },
@@ -260,6 +291,10 @@ export function subscribeDailySales(
           toPlace: String(data.toPlace || ''),
           tickets: Number(data.tickets) || 0,
           totalTaka: Number(data.totalTaka) || 0,
+          farePerTicket: data.farePerTicket !== null && data.farePerTicket !== undefined &&
+            Number.isFinite(Number(data.farePerTicket))
+            ? Number(data.farePerTicket)
+            : undefined,
           cashReceived: Number(data.cashReceived) || 0,
           due: Number(data.due) || 0,
           commission: Number(data.commission) || 0,
@@ -455,6 +490,9 @@ export async function addSaleRow(
       toPlace: clampStr(sale.toPlace, 80),
       tickets: clampNum(sale.tickets, 0, 10000),
       totalTaka: clampNum(sale.totalTaka, 0, 100_000_000),
+      ...(sale.farePerTicket !== undefined && sale.farePerTicket !== null
+        ? { farePerTicket: clampNum(sale.farePerTicket, 0, 100_000_000) }
+        : {}),
       cashReceived: clampNum(sale.cashReceived, 0, 100_000_000),
       due: clampNum(sale.due, -100_000_000, 100_000_000),
       commission: clampNum(sale.commission, 0, 10_000_000),
@@ -484,6 +522,11 @@ export async function updateSaleRow(
   if (patch.toPlace !== undefined) clean.toPlace = clampStr(patch.toPlace, 80);
   if (patch.tickets !== undefined) clean.tickets = clampNum(patch.tickets, 0, 10000);
   if (patch.totalTaka !== undefined) clean.totalTaka = clampNum(patch.totalTaka, 0, 100_000_000);
+  if (patch.farePerTicket === null) {
+    clean.farePerTicket = deleteField();
+  } else if (patch.farePerTicket !== undefined) {
+    clean.farePerTicket = clampNum(patch.farePerTicket, 0, 100_000_000);
+  }
   if (patch.cashReceived !== undefined) clean.cashReceived = clampNum(patch.cashReceived, 0, 100_000_000);
   if (patch.due !== undefined) clean.due = clampNum(patch.due, -100_000_000, 100_000_000);
   if (patch.commission !== undefined) clean.commission = clampNum(patch.commission, 0, 10_000_000);
@@ -635,6 +678,7 @@ export async function saveUserSettings(
     showMonthlySummary: boolean;
     places: string[];
     operatorPlaces: Record<string, string[]>;
+    routeFares: RouteFares;
   },
 ): Promise<void> {
   const path = `workspaces/${WORKSPACE_ID}/settings/main`;
@@ -651,6 +695,29 @@ export async function saveUserSettings(
         .slice(0, 200),
     ]),
   );
+  const cleanRouteFares: RouteFares = {};
+  for (const [operator, coaches] of Object.entries(settings.routeFares)) {
+    const cleanOperator = clampStr(operator, 80);
+    if (!cleanOperator) continue;
+    cleanRouteFares[cleanOperator] = {};
+    for (const [coach, fares] of Object.entries(coaches)) {
+      const cleanCoach = clampStr(coach, 40);
+      if (!cleanCoach) continue;
+      const seenDestinations = new Set<string>();
+      cleanRouteFares[cleanOperator][cleanCoach] = fares
+        .map((item: RouteFare) => ({
+          destination: clampStr(item.destination, 80),
+          fare: clampNum(item.fare, 0, 100_000_000),
+        }))
+        .filter((item) => {
+          const key = item.destination.toLowerCase();
+          if (!key || seenDestinations.has(key)) return false;
+          seenDestinations.add(key);
+          return true;
+        })
+        .slice(0, 200);
+    }
+  }
   try {
     await setDoc(doc(db, path), {
       workspaceId: WORKSPACE_ID,
@@ -658,6 +725,7 @@ export async function saveUserSettings(
       showMonthlySummary: settings.showMonthlySummary,
       places: cleanPlaces,
       operatorPlaces: cleanOperatorPlaces,
+      routeFares: cleanRouteFares,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

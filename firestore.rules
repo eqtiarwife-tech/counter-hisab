@@ -34,7 +34,7 @@ service cloud.firestore {
     // Validation Blueprints
     function isValidSettings(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'updatedAt'])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
         && data.workspaceId == workspaceId
@@ -45,6 +45,8 @@ service cloud.firestore {
         && data.places is list
         && data.places.size() <= 200
         && (data.places.size() == 0 || (data.places[0] is string && data.places[0].size() <= 80))
+        && (!('operatorPlaces' in data) || data.operatorPlaces is map)
+        && (!('routeFares' in data) || data.routeFares is map)
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -111,12 +113,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
           'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
-          'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+          'farePerTicket', 'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
           'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
-          'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+          'farePerTicket', 'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
         ])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
@@ -140,6 +142,7 @@ service cloud.firestore {
         && data.tickets >= 0 && data.tickets <= 10000
         && data.totalTaka is number
         && data.totalTaka >= 0 && data.totalTaka <= 100000000
+        && (!('farePerTicket' in data) || (data.farePerTicket is number && data.farePerTicket >= 0 && data.farePerTicket <= 100000000))
         && data.cashReceived is number
         && data.cashReceived >= 0 && data.cashReceived <= 100000000
         && data.due is number
@@ -223,7 +226,7 @@ service cloud.firestore {
       allow update: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
         && isSignedIn() && isValidSettings(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -283,7 +286,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber', 'travelDate',
           'fromPlace', 'toPlace', 'tickets', 'totalTaka', 'cashReceived',
-          'due', 'commission', 'updatedAt'
+          'farePerTicket', 'due', 'commission', 'updatedAt'
         ]);
       allow delete: if isValidWorkspace(workspaceId) && isValidId(saleId) && isSignedIn();
     }

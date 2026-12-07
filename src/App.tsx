@@ -60,6 +60,7 @@ import {
 import {
   DEFAULT_PLACES,
   DEFAULT_OPERATOR_PLACES,
+  type RouteFares,
   type BikashEntry,
   type BusOperator,
   type CommissionOverride,
@@ -123,6 +124,7 @@ export default function App() {
     showMonthlySummary: false,
     places: DEFAULT_PLACES,
     operatorPlaces: {},
+    routeFares: {},
   });
   const [operators, setOperators] = useState<BusOperator[]>([]);
   const [overrides, setOverrides] = useState<CommissionOverride[]>([]);
@@ -316,6 +318,7 @@ export default function App() {
           ...settings.operatorPlaces,
           [operatorName]: [...operatorPlaces, clean],
         },
+        routeFares: settings.routeFares,
       });
       return;
     }
@@ -324,6 +327,7 @@ export default function App() {
       showMonthlySummary: settings.showMonthlySummary,
       places: [...settings.places, clean],
       operatorPlaces: settings.operatorPlaces,
+      routeFares: settings.routeFares,
     });
   };
 
@@ -333,6 +337,17 @@ export default function App() {
       showMonthlySummary: settings.showMonthlySummary,
       places: settings.places.filter((p) => p !== place),
       operatorPlaces: settings.operatorPlaces,
+      routeFares: settings.routeFares,
+    });
+  };
+
+  const handleSaveRouteFares = async (routeFares: RouteFares) => {
+    if (!user) return;
+    await saveUserSettings(user.uid, {
+      showMonthlySummary: settings.showMonthlySummary,
+      places: settings.places,
+      operatorPlaces: settings.operatorPlaces,
+      routeFares,
     });
   };
 
@@ -778,6 +793,7 @@ export default function App() {
                   operators={operators}
                   overrides={overrides}
                   operatorPlaces={settings.operatorPlaces}
+                  routeFares={settings.routeFares}
                   onAddSale={async (sale) => {
                     await addSaleRow(user.uid, sale);
                   }}
@@ -851,6 +867,7 @@ export default function App() {
                 operators={operators}
                 overrides={overrides}
                 operatorPlaces={settings.operatorPlaces}
+                routeFares={settings.routeFares}
                 onAddSale={async (sale) => {
                   await addSaleRow(user.uid, sale);
                 }}
@@ -984,6 +1001,7 @@ export default function App() {
             showMonthlySummary: enabled,
             places: settings.places,
             operatorPlaces: settings.operatorPlaces,
+            routeFares: settings.routeFares,
           });
         }}
         onUpdateOperatorCommission={handleUpdateOperatorCommission}
@@ -1001,6 +1019,7 @@ export default function App() {
         }}
         onAddPlace={handleAddPlace}
         onRemovePlace={handleRemovePlace}
+        onSaveRouteFares={handleSaveRouteFares}
       />
 
       {/* Clear Today's Data Confirmation Dialog */}

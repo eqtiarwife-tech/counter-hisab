@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import type { BusOperator, CommissionOverride, UserSettings } from '../types/ledger';
+import type {
+  BusOperator,
+  CommissionOverride,
+  RouteFare,
+  RouteFares,
+  UserSettings,
+} from '../types/ledger';
 
 interface SettingsModalProps {
   open: boolean;
@@ -21,6 +27,7 @@ interface SettingsModalProps {
   onDeleteOverride: (overrideId: string) => Promise<void>;
   onAddPlace: (place: string) => Promise<void>;
   onRemovePlace: (place: string) => Promise<void>;
+  onSaveRouteFares: (routeFares: RouteFares) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -37,6 +44,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteOverride,
   onAddPlace,
   onRemovePlace,
+  onSaveRouteFares,
 }) => {
   const [newOpName, setNewOpName] = useState('');
   const [newOpRate, setNewOpRate] = useState('50');
@@ -49,6 +57,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newCoachNum, setNewCoachNum] = useState('');
 
   const [newPlace, setNewPlace] = useState('');
+  const [routeOperator, setRouteOperator] = useState(operators[0]?.name || '');
+  const [routeCoach, setRouteCoach] = useState('');
+  const [copyFromCoach, setCopyFromCoach] = useState('');
+  const [newDestination, setNewDestination] = useState('');
+  const [newFare, setNewFare] = useState('');
+
+  const selectedOperator = operators.find((op) => op.name === routeOperator);
+  const routeCoaches = selectedOperator?.coaches ?? [];
+  const coachFares = settings.routeFares[routeOperator]?.[routeCoach] ?? [];
+
+  useEffect(() => {
+    const operator = operators.find((op) => op.name === routeOperator) ?? operators[0];
+    if (!operator) return;
+    if (operator.name !== routeOperator) setRouteOperator(operator.name);
+    if (!operator.coaches.includes(routeCoach)) {
+      setRouteCoach(operator.coaches[0] ?? '');
+    }
+  }, [operators, routeOperator, routeCoach]);
+
+  const saveCoachFares = (coach: string, fares: RouteFare[]) => {
+    void onSaveRouteFares({
+      ...settings.routeFares,
+      [routeOperator]: {
+        ...settings.routeFares[routeOperator],
+        [coach]: fares,
+      },
+    });
+  };
 
   if (!open) return null;
 
@@ -323,7 +359,194 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Add Coach & Places */}
+          {/* 4. Route Fares */}
+          <div className="border border-slate-300 rounded-xl md:rounded-sm overflow-hidden">
+            <div className="px-3.5 py-2.5 bg-slate-100 border-b border-slate-300 font-semibold text-slate-900">
+              Route Fares (Per Ticket Price)
+            </div>
+            <div className="p-3 bg-white flex flex-wrap gap-2">
+              <label className="flex-1 min-w-[160px] space-y-1">
+                <span className="block text-xs font-semibold text-slate-700">Operator</span>
+                <select
+                  value={routeOperator}
+                  onChange={(e) => {
+                    const operator = operators.find((op) => op.name === e.target.value);
+                    setRouteOperator(e.target.value);
+                    setRouteCoach(operator?.coaches[0] ?? '');
+                    setCopyFromCoach('');
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 md:min-h-0 md:px-2.5 md:py-1.5 border border-slate-300 rounded-xl md:rounded-sm bg-white"
+                >
+                  {operators.map((op) => (
+                    <option key={op.id} value={op.name}>{op.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex-1 min-w-[160px] space-y-1">
+                <span className="block text-xs font-semibold text-slate-700">Coach Number</span>
+                <select
+                  value={routeCoach}
+                  onChange={(e) => setRouteCoach(e.target.value)}
+                  disabled={routeCoaches.length === 0}
+                  className="w-full min-h-[44px] px-3 py-2 md:min-h-0 md:px-2.5 md:py-1.5 border border-slate-300 rounded-xl md:rounded-sm bg-white disabled:bg-slate-100"
+                >
+                  {routeCoaches.length === 0 && <option value="">Add a coach first</option>}
+                  {routeCoaches.map((coach) => <option key={coach} value={coach}>{coach}</option>)}
+                </select>
+              </label>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[420px] border-collapse text-left">
+                <thead>
+                  <tr className="bg-slate-50 border-y border-slate-200 text-xs font-semibold text-slate-700">
+                    <th className="px-3 py-2">Destination (To)</th>
+                    <th className="px-3 py-2 w-40">Fare (৳/ticket)</th>
+                    <th className="px-2 py-2 w-12"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {coachFares.map((item) => (
+                    <tr key={item.destination} className="border-b border-slate-200">
+                      <td className="px-3 py-1.5">{item.destination}</td>
+                      <td className="p-1.5">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          defaultValue={item.fare}
+                          aria-label={`Fare for ${item.destination}`}
+                          onBlur={(e) => {
+                            const fare = Number(e.target.value);
+                            if (!Number.isFinite(fare) || fare < 0 || fare === item.fare) return;
+                            saveCoachFares(
+                              routeCoach,
+                              coachFares.map((entry) =>
+                                entry.destination === item.destination ? { ...entry, fare } : entry,
+                              ),
+                            );
+                          }}
+                          className="w-full min-h-[40px] px-2 py-1 text-right font-mono-num border border-slate-300 rounded-sm focus:border-emerald-600 outline-none"
+                        />
+                      </td>
+                      <td className="px-2 py-1 text-center">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            saveCoachFares(
+                              routeCoach,
+                              coachFares.filter((entry) => entry.destination !== item.destination),
+                            )
+                          }
+                          aria-label={`Delete ${item.destination} fare`}
+                          title="Delete destination"
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {coachFares.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="px-3 py-4 text-center text-xs text-slate-500">
+                        No fares saved for this coach yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-end gap-2">
+              <label className="flex-1 min-w-[150px] space-y-1">
+                <span className="block text-xs font-semibold text-slate-700">New destination</span>
+                <input
+                  type="text"
+                  value={newDestination}
+                  onChange={(e) => setNewDestination(e.target.value)}
+                  placeholder="Destination name"
+                  className="w-full min-h-[44px] md:min-h-0 px-3 py-2 md:px-2.5 md:py-1.5 border border-slate-300 rounded-xl md:rounded-sm bg-white"
+                />
+              </label>
+              <label className="w-32 space-y-1">
+                <span className="block text-xs font-semibold text-slate-700">Fare (৳)</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  value={newFare}
+                  onChange={(e) => setNewFare(e.target.value)}
+                  placeholder="Fare"
+                  className="w-full min-h-[44px] md:min-h-0 px-3 py-2 md:px-2.5 md:py-1.5 border border-slate-300 rounded-xl md:rounded-sm bg-white"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={!routeCoach || !newDestination.trim() || newFare === '' || !Number.isFinite(Number(newFare))}
+                onClick={() => {
+                  const destination = newDestination.trim();
+                  const fare = Number(newFare);
+                  if (!destination || !Number.isFinite(fare) || fare < 0) return;
+                  if (coachFares.some((item) => item.destination.toLowerCase() === destination.toLowerCase())) return;
+                  saveCoachFares(routeCoach, [...coachFares, { destination, fare }]);
+                  setNewDestination('');
+                  setNewFare('');
+                }}
+                className="min-h-[44px] px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-xl md:rounded-sm hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="inline w-4 h-4 mr-1" /> Add Destination
+              </button>
+            </div>
+
+            <div className="p-3 border-t border-slate-200 flex flex-wrap items-end gap-2 bg-white">
+              <label className="flex-1 min-w-[180px] space-y-1">
+                <span className="block text-xs font-semibold text-slate-700">Copy fares from another coach</span>
+                <select
+                  value={copyFromCoach}
+                  onChange={(e) => setCopyFromCoach(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 md:min-h-0 md:px-2.5 md:py-1.5 border border-slate-300 rounded-xl md:rounded-sm bg-white"
+                >
+                  <option value="">Select source coach</option>
+                  {routeCoaches.filter((coach) => coach !== routeCoach).map((coach) => (
+                    <option key={coach} value={coach}>{coach}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={!copyFromCoach}
+                onClick={() => {
+                  const source = settings.routeFares[routeOperator]?.[copyFromCoach] ?? [];
+                  saveCoachFares(routeCoach, source.map((item) => ({ ...item })));
+                }}
+                className="min-h-[44px] px-4 py-2 bg-slate-700 text-white text-sm font-semibold rounded-xl md:rounded-sm hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                Copy Fares
+              </button>
+              <button
+                type="button"
+                disabled={!routeCoach || routeCoaches.length < 2}
+                onClick={() => {
+                  const allOperatorFares = { ...(settings.routeFares[routeOperator] ?? {}) };
+                  for (const coach of routeCoaches) {
+                    if (coach !== routeCoach) {
+                      allOperatorFares[coach] = coachFares.map((item) => ({ ...item }));
+                    }
+                  }
+                  void onSaveRouteFares({
+                    ...settings.routeFares,
+                    [routeOperator]: allOperatorFares,
+                  });
+                }}
+                className="min-h-[44px] px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-xl md:rounded-sm hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                Apply to All Coaches
+              </button>
+            </div>
+          </div>
+
+          {/* 5. Add Coach & Places */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="border border-slate-300 rounded-xl md:rounded-sm p-3 space-y-2">
               <div className="font-semibold text-slate-900">Add Coach Number</div>
@@ -400,7 +623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 5. Simple GitHub Pages Deployment Steps */}
+          {/* 6. Simple GitHub Pages Deployment Steps */}
           <div className="border border-slate-300 rounded-xl md:rounded-sm p-4 bg-slate-50 space-y-2">
             <div className="font-semibold text-slate-900">
               How to Deploy to GitHub Pages (Simple Steps)

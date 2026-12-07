@@ -24,8 +24,16 @@ export interface UserSettings {
   showMonthlySummary: boolean;
   places: string[];
   operatorPlaces: Record<string, string[]>;
+  routeFares: Record<string, Record<string, RouteFare[]>>;
   updatedAt?: unknown;
 }
+
+export interface RouteFare {
+  destination: string;
+  fare: number;
+}
+
+export type RouteFares = Record<string, Record<string, RouteFare[]>>;
 
 export interface DailyMeta {
   workspaceId: string;
@@ -49,6 +57,7 @@ export interface TicketSale {
   toPlace: string;
   tickets: number;
   totalTaka: number;
+  farePerTicket?: number | null;
   cashReceived: number;
   due: number;
   commission: number;
