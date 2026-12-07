@@ -135,7 +135,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     const found = operators.find(
       (o) => o.name.trim().toLowerCase() === opName.trim().toLowerCase(),
     );
-    return found ? found.coaches : [];
+    const routeCoachList = Object.entries(routeFares).find(
+      ([name]) => name.trim().toLowerCase() === opName.trim().toLowerCase(),
+    )?.[1];
+    return Array.from(new Set([
+      ...(found?.coaches ?? []),
+      ...Object.keys(routeCoachList ?? {}),
+    ]));
   };
 
   const operatorNames = operators.map((o) => o.name);
