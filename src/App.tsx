@@ -831,6 +831,7 @@ export default function App() {
                     sales={sales}
                     expenses={expenses}
                     operators={operators}
+                    openingCash={dailyMeta.openingCash}
                   />
                   {settings.showMonthlySummary && (
                     <MonthlySummary
@@ -896,6 +897,7 @@ export default function App() {
                 sales={sales}
                 expenses={expenses}
                 operators={operators}
+                openingCash={dailyMeta.openingCash}
               />
 
               {/* Monthly Summary: strictly hidden unless toggled ON in Settings */}

@@ -6,12 +6,14 @@ interface LiveSummaryProps {
   sales: TicketSale[];
   expenses: ExpenseEntry[];
   operators: BusOperator[];
+  openingCash: number;
 }
 
 export const LiveSummary: React.FC<LiveSummaryProps> = ({
   sales,
   expenses,
   operators,
+  openingCash,
 }) => {
   // Build per-operator totals preserving operator list order, plus any extra operators in sales
   const opMap = new Map<
@@ -66,6 +68,7 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
   // Cash in hand = cash received from today's sales minus today's expenses (+ money taken from person if recorded)
   // Does NOT include due amounts or opening cash.
   const cashInHand = totalCashReceived - totalExpensesOut + totalTakenIn;
+  const totalInCashBox = totalSales - totalDue - totalExpensesOut;
 
   return (
     <section className="bg-emerald-100 border-2 border-emerald-500 rounded-2xl md:rounded-sm overflow-hidden">
@@ -74,7 +77,7 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
           Live Summary (Today&apos;s Accounting)
         </h2>
         <span className="text-xs text-emerald-100">
-          Updates instantly · Excludes due amounts &amp; separate opening cash
+          Updates instantly
         </span>
       </div>
 
@@ -279,14 +282,7 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
         </div>
 
         {/* Cash Reconciliation Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-emerald-300 bg-emerald-100">
-          <div className="px-4 py-3">
-            <div className="text-xs font-medium text-emerald-950">Cash Received (Sales)</div>
-            <div className="text-lg font-bold font-mono-num text-slate-950 mt-0.5">
-              ৳{formatTaka(totalCashReceived)}
-            </div>
-          </div>
-
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-emerald-300 bg-emerald-100">
           <div className="px-4 py-3">
             <div className="text-xs font-medium text-emerald-950">Total Expenses</div>
             <div className="text-lg font-bold font-mono-num text-red-700 mt-0.5">
@@ -308,13 +304,15 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
 
           <div className="px-4 py-3 bg-green-300/80">
             <div className="text-xs font-bold text-green-950">
-              Cash in Hand Right Now
+              Total in Cash Box
             </div>
-            <div className="text-xl font-extrabold font-mono-num text-green-950 mt-0.5">
-              ৳{formatTaka(cashInHand)}
-            </div>
-            <div className="text-[11px] text-green-900 mt-0.5">
-              Sales cash minus expenses (no due, no opening cash)
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-xl font-extrabold font-mono-num text-green-950">
+                ৳{formatTaka(totalInCashBox)}
+              </span>
+              <span className="text-xs font-semibold font-mono-num text-red-700">
+                + ৳{formatTaka(openingCash)}
+              </span>
             </div>
           </div>
         </div>
