@@ -99,7 +99,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
           'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
-          'farePerTicket', 'cashReceived', 'due', 'commission', 'createdAt', 'updatedAt'
+          'farePerTicket', 'cashReceived', 'due', 'commission', 'passengerName',
+          'phoneNumber', 'pnr', 'createdAt', 'updatedAt'
         ])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
@@ -112,8 +113,11 @@ service cloud.firestore {
         && data.entryDate.size() >= 1 && data.entryDate.size() <= 40
         && data.operator is string
         && data.operator.size() >= 1 && data.operator.size() <= 80
+        && (!('passengerName' in data) || (data.passengerName is string && data.passengerName.size() <= 120))
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
         && data.coachNumber is string
         && data.coachNumber.size() <= 40
+        && (!('pnr' in data) || (data.pnr is string && data.pnr.size() <= 80))
         && isValidDateStr(data.travelDate)
         && data.fromPlace is string
         && data.fromPlace.size() <= 80
@@ -259,7 +263,8 @@ service cloud.firestore {
         && incoming().workspaceId == existing().workspaceId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber', 'travelDate',
+          'updatedBy', 'businessDate', 'entryDate', 'operator', 'passengerName', 'phoneNumber',
+          'coachNumber', 'pnr', 'travelDate',
           'fromPlace', 'toPlace', 'tickets', 'totalTaka', 'cashReceived',
           'farePerTicket', 'due', 'commission', 'updatedAt'
         ]);

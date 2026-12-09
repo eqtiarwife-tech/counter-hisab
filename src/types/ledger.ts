@@ -41,7 +41,10 @@ export interface TicketSale {
   businessDate: string;
   entryDate: string;
   operator: string;
+  passengerName?: string;
+  phoneNumber?: string;
   coachNumber: string;
+  pnr?: string;
   travelDate: string;
   fromPlace: string;
   toPlace: string;

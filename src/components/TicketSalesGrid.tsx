@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { calculateRowCommission } from '../lib/commission';
 import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import { SUPPORTED_OPERATORS, type TicketScanValues } from '../lib/ticketScan';
 import {
   type BusOperator,
   type RouteFares,
   type TicketSale,
 } from '../types/ledger';
-import { ExcelComboboxCell } from './ExcelComboboxCell';
 import { ExcelDateCell } from './ExcelDateCell';
+import { TicketScannerModal } from './TicketScannerModal';
 
 interface TicketSalesGridProps {
   sales: TicketSale[];
@@ -23,11 +24,12 @@ interface TicketSalesGridProps {
     patch: Partial<Omit<TicketSale, 'id' | 'workspaceId' | 'updatedBy' | 'createdAt' | 'updatedAt'>>,
   ) => Promise<void>;
   onDeleteSale: (saleId: string) => Promise<void>;
-  onAddOperator: (name: string) => Promise<void>;
 }
 
 interface DraftRow {
   operator: string;
+  passengerName: string;
+  phoneNumber: string;
   coachNumber: string;
   travelDate: string;
   toPlace: string;
@@ -35,6 +37,7 @@ interface DraftRow {
   totalTaka: string;
   cashReceived: string;
   farePerTicket: string;
+  pnr: string;
 }
 
 const calculateDue = (
@@ -45,6 +48,8 @@ const calculateDue = (
 
 const EDITABLE_COLS = [
   'operator',
+  'passengerName',
+  'phoneNumber',
   'coachNumber',
   'travelDate',
   'toPlace',
@@ -65,10 +70,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   onAddSale,
   onUpdateSale,
   onDeleteSale,
-  onAddOperator,
 }) => {
   const makeEmptyDraft = (): DraftRow => ({
     operator: '',
+    passengerName: '',
+    phoneNumber: '',
     coachNumber: '',
     travelDate: businessDate,
     toPlace: '',
@@ -76,6 +82,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     totalTaka: '',
     cashReceived: '',
     farePerTicket: '',
+    pnr: '',
   });
 
   const [draft, setDraft] = useState<DraftRow>(() => makeEmptyDraft());
@@ -99,11 +106,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const draftSaveTimerRef = useRef<number | null>(null);
   const rowSaveQueuesRef = useRef<Record<string, Promise<void>>>({});
 
-  // Mobile quick-add inline helpers
-  const [addingOp, setAddingOp] = useState(false);
-  const [newOpText, setNewOpText] = useState('');
   const [editingValues, setEditingValues] = useState<Record<string, RowEditState>>({});
   const editingRef = useRef<Record<string, RowEditState>>({});
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const mobileCashInputRef = useRef<HTMLInputElement | null>(null);
 
   const cellRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({});
 
@@ -135,7 +141,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     return Object.keys(routeCoachList ?? {});
   };
 
-  const operatorNames = operators.map((o) => o.name);
+  const operatorNames: string[] = SUPPORTED_OPERATORS;
   const visibleSales = sales.filter((row) => row.id !== draftSaleId);
 
   const queueExistingRowSave = (
@@ -206,6 +212,32 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     }));
   };
 
+  const addScannedTicketToDraft = (values: TicketScanValues) => {
+    updateDraft((previous) => ({
+      ...previous,
+      operator: values.operator,
+      passengerName: values.passengerName,
+      phoneNumber: values.phoneNumber,
+      coachNumber: values.coachNumber,
+      travelDate: values.travelDate,
+      toPlace: values.toPlace,
+      tickets: values.tickets,
+      totalTaka: values.totalTaka,
+      cashReceived: values.cashReceived,
+      farePerTicket: '',
+      pnr: values.pnr,
+    }));
+    if (!values.cashReceived) {
+      requestAnimationFrame(() => {
+        if (window.matchMedia('(max-width: 767px)').matches) {
+          mobileCashInputRef.current?.focus();
+        } else {
+          focusCell('new', 'cashReceived');
+        }
+      });
+    }
+  };
+
   const updateDraftCoach = (coachNumber: string) => {
     updateDraft((prev) => ({
       ...prev,
@@ -226,7 +258,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         businessDate,
         entryDate: draftEntryDateRef.current || formatEntryTimestamp(new Date()),
         operator: snapshot.operator.trim(),
+        passengerName: snapshot.passengerName.trim(),
+        phoneNumber: snapshot.phoneNumber.replace(/\D/g, ''),
         coachNumber: snapshot.coachNumber.trim(),
+        pnr: snapshot.pnr.trim(),
         travelDate: snapshot.travelDate || businessDate,
         fromPlace: '',
         toPlace: snapshot.toPlace.trim(),
@@ -473,6 +508,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
     const patch: Partial<TicketSale> = {};
     if (col === 'operator' && nextOperator !== row.operator) patch.operator = nextOperator;
+    if (col === 'passengerName' && rawVal.trim() !== (row.passengerName ?? '')) {
+      patch.passengerName = rawVal.trim();
+    }
+    if (col === 'phoneNumber' && rawVal.replace(/\D/g, '') !== (row.phoneNumber ?? '')) {
+      patch.phoneNumber = rawVal.replace(/\D/g, '');
+    }
     if ((col === 'coachNumber' || operatorChanged) && nextCoach !== row.coachNumber) {
       patch.coachNumber = nextCoach;
     }
@@ -546,6 +587,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
       const patch: Partial<TicketSale> = {};
       if (nextOperator !== row.operator) patch.operator = nextOperator;
+      if (pending.passengerName !== undefined && pending.passengerName.trim() !== (row.passengerName ?? '')) {
+        patch.passengerName = pending.passengerName.trim();
+      }
+      if (pending.phoneNumber !== undefined && pending.phoneNumber.replace(/\D/g, '') !== (row.phoneNumber ?? '')) {
+        patch.phoneNumber = pending.phoneNumber.replace(/\D/g, '');
+      }
       if (nextCoach !== row.coachNumber) patch.coachNumber = nextCoach;
       if (nextTravelDate !== row.travelDate) patch.travelDate = nextTravelDate;
       if (nextTo !== row.toPlace) patch.toPlace = nextTo;
@@ -589,9 +636,18 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         <h2 className="text-base md:text-sm font-bold text-white">
           Ticket Sales Sheet
         </h2>
-        <span className="md:hidden text-xs font-semibold font-mono-num text-blue-100">
-          {sales.length} saved
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            className="min-h-[40px] px-3 py-1.5 rounded-lg md:rounded-sm bg-white text-blue-800 text-sm font-bold hover:bg-blue-50"
+          >
+            Scan ticket
+          </button>
+          <span className="md:hidden text-xs font-semibold font-mono-num text-blue-100">
+            {sales.length} saved
+          </span>
+        </div>
       </div>
       {(rowSaveError || draftSaveError) && (
         <p role="alert" className="px-3 py-2 text-xs text-red-700 bg-red-50">
@@ -612,65 +668,41 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
             </span>
           </div>
 
-          {/* Operator Tap Buttons */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-bold text-blue-950">Operator</label>
-              <button
-                type="button"
-                onClick={() => setAddingOp((v) => !v)}
-                className="text-xs font-bold text-blue-700 px-2 py-1 rounded-lg hover:bg-blue-50 cursor-pointer"
-              >
-                {addingOp ? 'Cancel' : '+ Add Operator'}
-              </button>
+            <label className="block text-xs font-bold text-blue-950 mb-1.5">Operator</label>
+            <select
+              value={draft.operator}
+              onChange={(event) => updateDraftOperator(event.target.value)}
+              className="w-full min-h-[48px] px-3 py-2 text-base font-semibold text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+            >
+              <option value="">Select operator</option>
+              {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">Passenger name</label>
+              <input
+                type="text"
+                value={draft.passengerName}
+                onChange={(event) => updateDraft((current) => ({ ...current, passengerName: event.target.value }))}
+                className="w-full min-h-[48px] px-3 py-2 text-base text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              />
             </div>
-            <div className="flex flex-wrap gap-2">
-              {operatorNames.map((op) => {
-                const active = draft.operator.trim().toLowerCase() === op.toLowerCase();
-                return (
-                  <button
-                    key={op}
-                    type="button"
-                    onClick={() => updateDraftOperator(op)}
-                    className={`min-h-[44px] px-3.5 py-2 text-sm font-bold rounded-xl border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
-                        : 'bg-blue-50/70 text-blue-950 border-blue-200 hover:bg-blue-100'
-                    }`}
-                  >
-                    {op}
-                  </button>
-                );
-              })}
-              {!draft.operator && operatorNames.length === 0 && (
-                <span className="text-xs text-slate-500">No operators available</span>
-              )}
+            <div>
+              <label className="block text-xs font-bold text-blue-950 mb-1">Phone number</label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={draft.phoneNumber}
+                onChange={(event) => updateDraft((current) => ({
+                  ...current,
+                  phoneNumber: event.target.value.replace(/\D/g, ''),
+                }))}
+                className="w-full min-h-[48px] px-3 py-2 text-base text-slate-950 bg-blue-50/40 border border-blue-300 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+              />
             </div>
-            {addingOp && (
-              <div className="mt-2 flex gap-2">
-                <input
-                  type="text"
-                  value={newOpText}
-                  onChange={(e) => setNewOpText(e.target.value)}
-                  placeholder="New operator name"
-                  className="flex-1 min-h-[44px] px-3 py-1.5 text-base border border-blue-300 rounded-xl bg-white outline-none focus:border-blue-600"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const clean = newOpText.trim();
-                    if (!clean) return;
-                    await onAddOperator(clean);
-                    updateDraftOperator(clean);
-                    setNewOpText('');
-                    setAddingOp(false);
-                  }}
-                  className="min-h-[44px] px-4 bg-blue-600 text-white text-sm font-bold rounded-xl cursor-pointer"
-                >
-                  Add
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Coach & Travel Date */}
@@ -692,6 +724,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 {getCoachesForOperator(draft.operator).map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
+                {draft.coachNumber && !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
+                  <option value={draft.coachNumber}>{draft.coachNumber}</option>
+                )}
               </select>
             </div>
 
@@ -804,6 +839,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                 Cash Received (৳)
               </label>
               <input
+                ref={mobileCashInputRef}
                 type="number"
                 inputMode="numeric"
                 min={0}
@@ -908,9 +944,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                         {op}
                       </option>
                     ))}
-                    {rowOp && !operatorNames.includes(rowOp) && (
-                      <option value={rowOp}>{rowOp}</option>
-                    )}
                   </select>
                 </div>
 
@@ -934,6 +967,37 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                       <option value={rowCoach}>{rowCoach}</option>
                     )}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Passenger name</label>
+                  <input
+                    type="text"
+                    value={getRowFieldVal(row, 'passengerName')}
+                    onChange={(event) => {
+                      setRowFieldDraft(row.id, 'passengerName', event.target.value);
+                      void commitExistingCell(row, 'passengerName', event.target.value);
+                    }}
+                    onBlur={() => void commitExistingCell(row, 'passengerName')}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone number</label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={getRowFieldVal(row, 'phoneNumber')}
+                    onChange={(event) => {
+                      const phone = event.target.value.replace(/\D/g, '');
+                      setRowFieldDraft(row.id, 'phoneNumber', phone);
+                      void commitExistingCell(row, 'phoneNumber', phone);
+                    }}
+                    onBlur={() => void commitExistingCell(row, 'phoneNumber')}
+                    className="w-full min-h-[46px] px-2.5 py-1.5 text-base text-slate-950 bg-blue-50/30 border border-blue-200 rounded-xl outline-none focus:bg-white focus:border-blue-600"
+                  />
                 </div>
               </div>
 
@@ -1070,12 +1134,14 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
       {/* Desktop Excel Table Layout (Preserved) */}
       <div className="hidden md:block overflow-x-auto excel-grid-scroll bg-[#F5F9FF]">
-        <table className="w-full border-collapse text-left min-w-[1160px]">
+        <table className="w-full border-collapse text-left min-w-[1480px]">
           <thead>
             <tr className="bg-blue-200 border-b border-blue-400 text-[13px] font-semibold text-blue-950">
               <th className="w-10 px-2 py-2 text-center border-r border-blue-300">#</th>
               <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Date of entry</th>
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Operator</th>
+              <th className="w-40 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Passenger name</th>
+              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Phone number</th>
               <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Coach number</th>
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Travel date</th>
               <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">To</th>
@@ -1114,19 +1180,67 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   </td>
 
                   <td className="p-0 border-r border-slate-200 h-10">
-                    <ExcelComboboxCell
+                    <select
+                      ref={setCellRef(row.id, 'operator')}
                       value={getRowFieldVal(row, 'operator')}
-                      options={operatorNames}
-                      addLabel="Add new operator"
-                      ariaLabel="Operator"
-                      inputRef={setCellRef(row.id, 'operator')}
-                      onChange={(val) => {
-                        setRowFieldDraft(row.id, 'operator', val);
-                        void commitExistingCell(row, 'operator', val);
+                      aria-label="Operator"
+                      onChange={(event) => {
+                        setRowFieldDraft(row.id, 'operator', event.target.value);
+                        void commitExistingCell(row, 'operator', event.target.value);
                       }}
-                      onAddNewOption={onAddOperator}
-                      onNavigateNext={() => focusNextCol(row.id, 'operator')}
-                      onEnterRow={() => void commitExistingRowAndMoveToNew(row)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void commitExistingRowAndMoveToNew(row);
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                    >
+                      {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
+                    </select>
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'passengerName')}
+                      type="text"
+                      value={getRowFieldVal(row, 'passengerName')}
+                      aria-label="Passenger name"
+                      onChange={(event) => {
+                        setRowFieldDraft(row.id, 'passengerName', event.target.value);
+                        void commitExistingCell(row, 'passengerName', event.target.value);
+                      }}
+                      onBlur={() => void commitExistingCell(row, 'passengerName')}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          focusNextCol(row.id, 'passengerName');
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                    />
+                  </td>
+
+                  <td className="p-0 border-r border-slate-200 h-10">
+                    <input
+                      ref={setCellRef(row.id, 'phoneNumber')}
+                      type="tel"
+                      inputMode="numeric"
+                      value={getRowFieldVal(row, 'phoneNumber')}
+                      aria-label="Phone number"
+                      onChange={(event) => {
+                        const phone = event.target.value.replace(/\D/g, '');
+                        setRowFieldDraft(row.id, 'phoneNumber', phone);
+                        void commitExistingCell(row, 'phoneNumber', phone);
+                      }}
+                      onBlur={() => void commitExistingCell(row, 'phoneNumber')}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          focusNextCol(row.id, 'phoneNumber');
+                        }
+                      }}
+                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
@@ -1346,19 +1460,59 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               </td>
 
               <td className="p-0 border-r border-slate-300 h-11">
-                <ExcelComboboxCell
+                <select
+                  ref={setCellRef('new', 'operator')}
                   value={draft.operator}
-                  options={operatorNames}
-                  placeholder="Operator"
-                  addLabel="Add new operator"
-                  ariaLabel="New row operator"
-                  inputRef={setCellRef('new', 'operator')}
-                  onChange={(val) =>
-                    updateDraftOperator(val)
-                  }
-                  onAddNewOption={onAddOperator}
-                  onNavigateNext={() => focusNextCol('new', 'operator')}
-                  onEnterRow={() => void commitDraftRow()}
+                  aria-label="New row operator"
+                  onChange={(event) => updateDraftOperator(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                >
+                  <option value="">Operator</option>
+                  {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
+                </select>
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'passengerName')}
+                  type="text"
+                  value={draft.passengerName}
+                  aria-label="New row passenger name"
+                  onChange={(event) => updateDraft((current) => ({ ...current, passengerName: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      focusNextCol('new', 'passengerName');
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+
+              <td className="p-0 border-r border-slate-300 h-11">
+                <input
+                  ref={setCellRef('new', 'phoneNumber')}
+                  type="tel"
+                  inputMode="numeric"
+                  value={draft.phoneNumber}
+                  aria-label="New row phone number"
+                  onChange={(event) => updateDraft((current) => ({
+                    ...current,
+                    phoneNumber: event.target.value.replace(/\D/g, ''),
+                  }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      focusNextCol('new', 'phoneNumber');
+                    }
+                  }}
+                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                 />
               </td>
 
@@ -1380,6 +1534,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   {getCoachesForOperator(draft.operator).map((coach) => (
                     <option key={coach} value={coach}>{coach}</option>
                   ))}
+                  {draft.coachNumber && !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
+                    <option value={draft.coachNumber}>{draft.coachNumber}</option>
+                  )}
                 </select>
               </td>
 
@@ -1533,6 +1690,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           </tbody>
         </table>
       </div>
+      <TicketScannerModal
+        open={scannerOpen}
+        sales={sales}
+        routeFares={routeFares}
+        onClose={() => setScannerOpen(false)}
+        onConfirm={addScannedTicketToDraft}
+      />
     </section>
   );
 };

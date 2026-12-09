@@ -297,7 +297,10 @@ export function subscribeDailySales(
           businessDate: String(data.businessDate || businessDate),
           entryDate: String(data.entryDate || ''),
           operator: String(data.operator || ''),
+          passengerName: String(data.passengerName || ''),
+          phoneNumber: String(data.phoneNumber || ''),
           coachNumber: String(data.coachNumber || ''),
+          pnr: String(data.pnr || ''),
           travelDate: String(data.travelDate || businessDate),
           fromPlace: String(data.fromPlace || ''),
           toPlace: String(data.toPlace || ''),
@@ -496,7 +499,10 @@ export async function addSaleRow(
       businessDate: sale.businessDate,
       entryDate: clampStr(sale.entryDate, 40) || sale.businessDate,
       operator: clampStr(sale.operator, 80) || 'Ena',
+      passengerName: clampStr(sale.passengerName ?? '', 120),
+      phoneNumber: clampStr(sale.phoneNumber ?? '', 40),
       coachNumber: clampStr(sale.coachNumber, 40),
+      ...(sale.pnr ? { pnr: clampStr(sale.pnr, 80) } : {}),
       travelDate: sale.travelDate,
       fromPlace: clampStr(sale.fromPlace, 80),
       toPlace: clampStr(sale.toPlace, 80),
@@ -529,7 +535,10 @@ export async function updateSaleRow(
   };
   if (patch.entryDate !== undefined) clean.entryDate = clampStr(patch.entryDate, 40) || 'Today';
   if (patch.operator !== undefined) clean.operator = clampStr(patch.operator, 80) || 'Ena';
+  if (patch.passengerName !== undefined) clean.passengerName = clampStr(patch.passengerName, 120);
+  if (patch.phoneNumber !== undefined) clean.phoneNumber = clampStr(patch.phoneNumber, 40);
   if (patch.coachNumber !== undefined) clean.coachNumber = clampStr(patch.coachNumber, 40);
+  if (patch.pnr !== undefined) clean.pnr = clampStr(patch.pnr, 80);
   if (patch.travelDate !== undefined) clean.travelDate = patch.travelDate;
   if (patch.fromPlace !== undefined) clean.fromPlace = clampStr(patch.fromPlace, 80);
   if (patch.toPlace !== undefined) clean.toPlace = clampStr(patch.toPlace, 80);

@@ -174,9 +174,21 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "passengerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
         "coachNumber": {
           "type": "string",
           "maxLength": 40
+        },
+        "pnr": {
+          "type": "string",
+          "maxLength": 80
         },
         "travelDate": {
           "type": "string",

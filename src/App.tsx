@@ -726,7 +726,6 @@ export default function App() {
                   onDeleteSale={async (id) => {
                     await deleteSaleRow(id);
                   }}
-                  onAddOperator={(name) => handleAddOperator(name)}
                 />
               )}
 
@@ -796,7 +795,6 @@ export default function App() {
                 onDeleteSale={async (id) => {
                   await deleteSaleRow(id);
                 }}
-                onAddOperator={(name) => handleAddOperator(name)}
               />
 
               <ExpensesGrid
