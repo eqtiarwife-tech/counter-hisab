@@ -44,7 +44,6 @@ export interface TicketSale {
   passengerName?: string;
   phoneNumber?: string;
   coachNumber: string;
-  pnr?: string;
   travelDate: string;
   fromPlace: string;
   toPlace: string;

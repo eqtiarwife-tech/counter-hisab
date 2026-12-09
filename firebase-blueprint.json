@@ -186,10 +186,6 @@
           "type": "string",
           "maxLength": 40
         },
-        "pnr": {
-          "type": "string",
-          "maxLength": 80
-        },
         "travelDate": {
           "type": "string",
           "minLength": 10,

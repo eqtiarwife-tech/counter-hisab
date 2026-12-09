@@ -100,7 +100,7 @@ service cloud.firestore {
           'workspaceId', 'updatedBy', 'businessDate', 'entryDate', 'operator', 'coachNumber',
           'travelDate', 'fromPlace', 'toPlace', 'tickets', 'totalTaka',
           'farePerTicket', 'cashReceived', 'due', 'commission', 'passengerName',
-          'phoneNumber', 'pnr', 'createdAt', 'updatedAt'
+          'phoneNumber', 'createdAt', 'updatedAt'
         ])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
@@ -117,7 +117,6 @@ service cloud.firestore {
         && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
         && data.coachNumber is string
         && data.coachNumber.size() <= 40
-        && (!('pnr' in data) || (data.pnr is string && data.pnr.size() <= 80))
         && isValidDateStr(data.travelDate)
         && data.fromPlace is string
         && data.fromPlace.size() <= 80
@@ -264,7 +263,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'updatedBy', 'businessDate', 'entryDate', 'operator', 'passengerName', 'phoneNumber',
-          'coachNumber', 'pnr', 'travelDate',
+          'coachNumber', 'travelDate',
           'fromPlace', 'toPlace', 'tickets', 'totalTaka', 'cashReceived',
           'farePerTicket', 'due', 'commission', 'updatedAt'
         ]);

@@ -37,7 +37,6 @@ interface DraftRow {
   totalTaka: string;
   cashReceived: string;
   farePerTicket: string;
-  pnr: string;
 }
 
 const calculateDue = (
@@ -82,7 +81,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     totalTaka: '',
     cashReceived: '',
     farePerTicket: '',
-    pnr: '',
   });
 
   const [draft, setDraft] = useState<DraftRow>(() => makeEmptyDraft());
@@ -141,7 +139,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     return Object.keys(routeCoachList ?? {});
   };
 
-  const operatorNames: string[] = SUPPORTED_OPERATORS;
+  const operatorNames: readonly string[] = SUPPORTED_OPERATORS;
   const visibleSales = sales.filter((row) => row.id !== draftSaleId);
 
   const queueExistingRowSave = (
@@ -225,7 +223,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       totalTaka: values.totalTaka,
       cashReceived: values.cashReceived,
       farePerTicket: '',
-      pnr: values.pnr,
     }));
     if (!values.cashReceived) {
       requestAnimationFrame(() => {
@@ -261,7 +258,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         passengerName: snapshot.passengerName.trim(),
         phoneNumber: snapshot.phoneNumber.replace(/\D/g, ''),
         coachNumber: snapshot.coachNumber.trim(),
-        pnr: snapshot.pnr.trim(),
         travelDate: snapshot.travelDate || businessDate,
         fromPlace: '',
         toPlace: snapshot.toPlace.trim(),
@@ -1692,7 +1688,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       </div>
       <TicketScannerModal
         open={scannerOpen}
-        sales={sales}
         routeFares={routeFares}
         onClose={() => setScannerOpen(false)}
         onConfirm={addScannedTicketToDraft}

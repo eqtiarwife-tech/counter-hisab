@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Worker } from 'tesseract.js';
 import { Camera, ImagePlus, ScanLine, X } from 'lucide-react';
-import type { RouteFares, TicketSale } from '../types/ledger';
+import type { RouteFares } from '../types/ledger';
 import {
-  detectLogoOperator,
   extractTicketValues,
   SUPPORTED_OPERATORS,
   type TicketScanValues,
@@ -11,7 +10,6 @@ import {
 
 interface TicketScannerModalProps {
   open: boolean;
-  sales: TicketSale[];
   routeFares: RouteFares;
   onClose: () => void;
   onConfirm: (values: TicketScanValues) => void;
@@ -20,7 +18,8 @@ interface TicketScannerModalProps {
 const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement): HTMLCanvasElement => {
   const width = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
   const height = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
-  const scale = Math.min(2, 2200 / Math.max(width, height));
+  if (!width || !height) throw new Error('The ticket image has no readable dimensions.');
+  const scale = Math.min(1100 / width, 1800 / height);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
@@ -38,16 +37,6 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
     image.data[index + 2] = adjusted;
   }
   context.putImageData(image, 0, 0);
-  return canvas;
-};
-
-const cropLogoArea = (source: HTMLCanvasElement): HTMLCanvasElement => {
-  const canvas = document.createElement('canvas');
-  canvas.width = source.width;
-  canvas.height = Math.max(1, Math.round(source.height * 0.28));
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('This browser could not prepare the ticket logo area.');
-  context.drawImage(source, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
   return canvas;
 };
 
@@ -80,7 +69,6 @@ const cleanPhone = (value: string): string => value.replace(/\D/g, '');
 
 export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   open,
-  sales,
   routeFares,
   onClose,
   onConfirm,
@@ -89,12 +77,12 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const englishWorkerRef = useRef<Worker | null>(null);
-  const logoWorkerRef = useRef<Worker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const [cameraError, setCameraError] = useState('');
   const [scanError, setScanError] = useState('');
   const [reading, setReading] = useState(false);
-  const [values, setValues] = useState<TicketScanValues | null>(null);
+  const [workerReady, setWorkerReady] = useState(false);
+  const [workerError, setWorkerError] = useState('');
   const [form, setForm] = useState<TicketScanValues | null>(null);
   const [dueFromTicket, setDueFromTicket] = useState(false);
 
@@ -109,8 +97,25 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     let active = true;
     setCameraError('');
     setScanError('');
-    setValues(null);
+    setWorkerReady(false);
+    setWorkerError('');
     setForm(null);
+
+    const loadOcrWorker = async () => {
+      try {
+        const { createWorker } = await import('tesseract.js');
+        const worker = await createWorker('eng');
+        if (!active) {
+          await worker.terminate();
+          return;
+        }
+        englishWorkerRef.current = worker;
+        setWorkerReady(true);
+      } catch (error) {
+        if (!active) return;
+        setWorkerError(error instanceof Error ? error.message : 'English OCR could not be loaded.');
+      }
+    };
 
     const startCamera = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -138,18 +143,16 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         setCameraError(`Could not open the camera (${message}). Choose a ticket photo instead.`);
       }
     };
+    void loadOcrWorker();
     void startCamera();
     return () => {
       active = false;
       stopCamera();
       const english = englishWorkerRef.current;
-      const logo = logoWorkerRef.current;
       const audio = audioContextRef.current;
       englishWorkerRef.current = null;
-      logoWorkerRef.current = null;
       audioContextRef.current = null;
       if (english) void english.terminate().catch((error: unknown) => console.error('Could not stop English OCR worker:', error));
-      if (logo) void logo.terminate().catch((error: unknown) => console.error('Could not stop logo OCR worker:', error));
       if (audio) void audio.close().catch((error: unknown) => console.error('Could not stop scan audio:', error));
     };
   }, [open, stopCamera]);
@@ -168,29 +171,13 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     setScanError('');
     try {
       const canvas = prepareCanvas(source);
-      const { createWorker } = await import('tesseract.js');
-      if (!englishWorkerRef.current) englishWorkerRef.current = await createWorker('eng');
-      const ticketResult = await englishWorkerRef.current.recognize(canvas);
+      const worker = englishWorkerRef.current;
+      if (!worker) throw new Error('The English scanner is still preparing. Try again shortly.');
+      const ticketResult = await worker.recognize(canvas);
       const ticketText = ticketResult.data.text.trim();
       if (ticketText.length < 8) throw new Error('No readable ticket text was found.');
 
-      const logoCanvas = cropLogoArea(canvas);
-      const englishLogoResult = await englishWorkerRef.current.recognize(logoCanvas);
-      let logoText = englishLogoResult.data.text;
-      try {
-        // Load Bangla OCR only when English cannot identify the logo.
-        if (!detectLogoOperator(logoText) && !logoWorkerRef.current) {
-          logoWorkerRef.current = await createWorker('ben');
-        }
-        if (logoWorkerRef.current) {
-          const logoResult = await logoWorkerRef.current.recognize(logoCanvas);
-          logoText = `${logoText}\n${logoResult.data.text}`;
-        }
-      } catch (error) {
-        console.error('Could not read the ticket logo; continuing with ticket fields:', error);
-      }
-      const extracted = extractTicketValues(ticketText, logoText, routeFares);
-      setValues(extracted);
+      const extracted = extractTicketValues(ticketText, routeFares);
       setForm(extracted);
       setDueFromTicket(extracted.paymentMode === 'due');
       if (audioContextRef.current) {
@@ -280,9 +267,6 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
 
   if (!open) return null;
 
-  const duplicatePnr = Boolean(form?.pnr && sales.some(
-    (sale) => sale.pnr?.trim().toLowerCase() === form.pnr.trim().toLowerCase(),
-  ));
   const totalMissing = !form?.totalTaka.trim() || !Number.isFinite(Number(form.totalTaka));
   const coachMissing = !form?.coachNumber.trim();
   const dateMissing = !form?.travelDate;
@@ -310,7 +294,6 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       phoneNumber: cleanPhone(form.phoneNumber),
       coachNumber: form.coachNumber.trim(),
       toPlace: form.toPlace.trim(),
-      pnr: form.pnr.trim(),
       cashReceived: form.cashReceived.trim(),
       due: form.due.trim(),
     });
@@ -376,22 +359,24 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 </div>
               )}
             </div>
+            {!workerReady && !workerError && <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">Preparing English scanner...</p>}
+            {workerError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">Could not prepare the scanner: {workerError}. Close and reopen Scan ticket to try again.</p>}
             {cameraError && <p role="alert" className="p-3 text-sm text-amber-900 bg-amber-100 rounded-lg">{cameraError}</p>}
             {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={scanCurrentFrame}
-                disabled={reading}
+                disabled={reading || !workerReady}
                 className="min-h-[58px] flex items-center justify-center gap-2 rounded-xl bg-blue-700 text-white text-lg font-bold hover:bg-blue-800 disabled:opacity-60"
               >
                 <ScanLine className="w-6 h-6" />
-                {reading ? 'Reading...' : scanError ? 'Scan again' : 'Scan'}
+                {reading ? 'Reading...' : !workerReady ? 'Preparing...' : scanError ? 'Scan again' : 'Scan'}
               </button>
               <button
                 type="button"
                 onClick={() => galleryRef.current?.click()}
-                disabled={reading}
+                disabled={reading || !workerReady}
                 className="min-h-[58px] flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-50 disabled:opacity-60"
               >
                 <ImagePlus className="w-5 h-5" />
@@ -416,11 +401,6 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
             {form.operatorWarning && (
               <p role="alert" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
                 {form.operatorWarning}
-              </p>
-            )}
-            {duplicatePnr && (
-              <p role="alert" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
-                PNR {form.pnr} is already in this sheet. This ticket may be added again.
               </p>
             )}
             {form.dateNeedsConfirmation && (
@@ -449,8 +429,8 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 </select>
                 {operatorMissing && <span className="block text-xs text-red-700">Choose one of the three operators.</span>}
               </label>
-              {renderField('passengerName', 'Passenger name')}
-              {renderField('phoneNumber', 'Phone number')}
+              {renderField('passengerName', 'Passenger name', { invalid: !form.passengerName })}
+              {renderField('phoneNumber', 'Phone number', { invalid: !form.phoneNumber })}
               {renderField('coachNumber', 'Coach number', { required: true })}
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">Travel date</span>
@@ -465,15 +445,14 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 />
                 {dateMissing && <span className="block text-xs text-red-700">Required — enter the journey date.</span>}
               </label>
-              {renderField('toPlace', 'To')}
-              {renderField('tickets', 'Tickets', { numeric: true })}
+              {renderField('toPlace', 'To', { invalid: !form.toPlace })}
+              {renderField('tickets', 'Tickets', { numeric: true, invalid: !form.tickets })}
               {renderField('totalTaka', 'Total taka', { required: true, numeric: true, invalid: totalMissing })}
               {renderField('cashReceived', 'Cash received', { numeric: true })}
               {renderField('due', 'Due', { numeric: true })}
-              {renderField('pnr', 'PNR (duplicate check only)')}
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-              <button type="button" onClick={() => { setForm(null); setValues(null); }} className="min-h-[48px] px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold">
+              <button type="button" onClick={() => setForm(null)} className="min-h-[48px] px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold">
                 Scan again
               </button>
               <button
@@ -485,7 +464,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 OK — add to entry row
               </button>
             </div>
-            {values && <p className="text-xs text-slate-500">Review every value before adding it. Commission is calculated by the existing sheet.</p>}
+            <p className="text-xs text-slate-500">Review every value before adding it. Commission is calculated by the existing sheet.</p>
           </div>
         )}
       </section>

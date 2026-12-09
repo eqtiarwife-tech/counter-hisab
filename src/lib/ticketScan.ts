@@ -7,21 +7,13 @@ export const TICKET_FIELD_LABELS = {
   coachNumber: ['Coach Number', 'Coach No.', 'Coach No', 'Coach'],
   seats: ['Seat Numbers', 'Seat Number', 'Seat No.', 'Seats', 'Seat No', 'Seat'],
   travelDate: ['Journey Date', 'Departure Date', 'Travel Date', 'Date'],
-  totalFare: ['Total Fare', 'Total Amount', 'Total'],
-  seatFare: ['Seat Fare', 'Fare per Seat', 'Fare'],
-  toPlace: ['Destination City', 'Dropping Location', 'Dropping Point', 'Destination', 'Dropping', 'To'],
+  totalFare: ['Total Fare'],
+  toPlace: ['To'],
   due: ['Balance Due', 'Due Amount', 'Due'],
   paid: ['Amount Paid', 'Paid Amount', 'Cash Received', 'Paid'],
-  pnr: ['PNR Number', 'PNR No.', 'PNR No', 'PNR', 'Booking Reference', 'Booking ID'],
 } as const;
 
-// Keep operator spellings and logo aliases together for easy extension.
-export const OPERATOR_LOGO_NAMES = [
-  { operator: 'Ena', names: ['ENA'] },
-  { operator: 'Lal Sabuj', names: ['লাল সবুজ পরিবহন', 'লাল সবুজ'] },
-  { operator: 'Imperial', names: ['Imperial'] },
-] as const;
-export const SUPPORTED_OPERATORS = OPERATOR_LOGO_NAMES.map(({ operator }) => operator);
+export const SUPPORTED_OPERATORS = ['Ena', 'Lal Sabuj', 'Imperial'] as const;
 
 export interface TicketScanValues {
   operator: string;
@@ -37,7 +29,6 @@ export interface TicketScanValues {
   cashReceived: string;
   due: string;
   paymentMode: 'due' | 'paid' | '';
-  pnr: string;
 }
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -60,6 +51,7 @@ const BOUNDARY_LABELS = [
   'Issued By',
   'Issue Date',
   'Serial No',
+  'Ticket',
 ];
 
 const containsAnotherLabel = (value: string): boolean => {
@@ -81,7 +73,7 @@ function extractLabelValues(text: string, labels: readonly string[]): string[] {
     if (!match) return;
     let value = cleanValue(match[2] ?? '');
     const nextLabelPattern = new RegExp(
-      `\\s+(?:${BOUNDARY_LABELS.map(escapeRegex).sort((a, b) => b.length - a.length).join('|')})(?:\\s*[:：#-]|\\s)`,
+      `\\s+(?:${BOUNDARY_LABELS.map(escapeRegex).sort((a, b) => b.length - a.length).join('|')}|[A-Z]{2,8}(?:\\s+(?:No\\.?|Number|ID))?)\\s*[:：#]`,
       'i',
     );
     const nextLabel = value.match(nextLabelPattern);
@@ -96,7 +88,7 @@ function extractLabelValues(text: string, labels: readonly string[]): string[] {
 }
 
 function normalizedKey(value: string): string {
-  return value.toLocaleLowerCase().replace(/[^a-z0-9\u0980-\u09ff]/g, '');
+  return value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 function mostFrequent(values: string[], normalize: (value: string) => string = normalizedKey): string {
@@ -168,57 +160,62 @@ function countSeats(values: string[]): number | undefined {
   return [...frequency.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }
 
-function editDistance(left: string, right: string): number {
-  const row = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= left.length; i += 1) {
-    let diagonal = row[0];
-    row[0] = i;
-    for (let j = 1; j <= right.length; j += 1) {
-      const above = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diagonal + (left[i - 1] === right[j - 1] ? 0 : 1));
-      diagonal = above;
-    }
-  }
-  return row[right.length];
+function extractCoachCode(value: string): string {
+  const withoutBrackets = value.replace(/[\[\]()]/g, '').trim();
+  return withoutBrackets.match(/^[A-Za-z0-9]+/)?.[0] ?? '';
 }
 
-function matchLogoOperator(logoText: string): string {
-  const lines = logoText.split(/\r?\n/).map(normalizedKey).filter(Boolean);
-  const logo = normalizedKey(logoText);
-  if (!logo && lines.length === 0) return '';
-  for (const entry of OPERATOR_LOGO_NAMES) {
-    for (const alias of entry.names) {
-      const target = normalizedKey(alias);
-      if (logo.includes(target)) return entry.operator;
-      const allowedDistance = target.length <= 4 ? 1 : Math.max(1, Math.floor(target.length * 0.18));
-      const candidates = [...lines, logo].flatMap((line) => {
-        const minLength = Math.max(1, target.length - allowedDistance);
-        const maxLength = Math.min(line.length, target.length + allowedDistance);
-        const matches: string[] = [];
-        for (let length = minLength; length <= maxLength; length += 1) {
-          for (let start = 0; start + length <= line.length; start += 1) {
-            matches.push(line.slice(start, start + length));
-          }
-        }
-        return matches;
-      });
-      if (candidates.some((candidate) => editDistance(candidate, target) <= allowedDistance)) {
-        return entry.operator;
+function extractCoachValues(text: string): string[] {
+  const matcher = /(?:^|[|¦]\s*|\s+)(?:Coach Number|Coach No\.?|Coach)(?:\s*[:：#-]\s*|\s+|$)(.*)$/i;
+  const lines = text.replace(/\r/g, '\n').split('\n');
+  const values: string[] = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].trim().match(matcher);
+    if (!match) continue;
+
+    let value = cleanValue(match[1] ?? '');
+    const inlineValue = Boolean(value);
+    let continuationLines = 0;
+    if (!inlineValue) {
+      for (let nextIndex = index + 1; nextIndex < lines.length; nextIndex += 1) {
+        const nextLine = lines[nextIndex].trim();
+        if (!nextLine || containsAnotherLabel(nextLine)) break;
+        value += nextLine.replace(/[\[\]()\s]/g, '');
+        index = nextIndex;
+        continuationLines += 1;
+        if (continuationLines >= 2) break;
       }
     }
+
+    const coachCode = extractCoachCode(value);
+    if (coachCode) values.push(coachCode);
   }
-  return '';
+  return values;
+}
+
+function cleanPassengerName(value: string): string {
+  const words = value
+    .replace(/[^A-Za-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+  while (words.length > 1 && words[words.length - 1].length <= 2) words.pop();
+  return words.join(' ');
 }
 
 function matchCoachOperators(coach: string, routeFares: RouteFares): string[] {
-  const key = normalizedKey(coach);
+  const key = normalizedKey(extractCoachCode(coach));
   if (!key) return [];
   return Object.entries(routeFares)
-    .filter(([, coaches]) => Object.keys(coaches).some((savedCoach) => normalizedKey(savedCoach) === key))
+    .filter(([, coaches]) => Object.keys(coaches).some(
+      (savedCoach) => normalizedKey(extractCoachCode(savedCoach)) === key,
+    ))
     .map(([operator]) => operator);
 }
 
-export function extractTicketValues(text: string, logoText: string, routeFares: RouteFares): TicketScanValues {
+export function extractTicketValues(text: string, routeFares: RouteFares): TicketScanValues {
   const dateText = text
     .split(/\r?\n/)
     .map((line) => line.replace(
@@ -235,30 +232,21 @@ export function extractTicketValues(text: string, logoText: string, routeFares: 
   const seatValues = extractLabelValues(text, TICKET_FIELD_LABELS.seats);
   const ticketsCount = countSeats(seatValues);
   const totalFare = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.totalFare));
-  const seatFare = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.seatFare));
-  const total = totalFare ?? (
-    seatFare !== undefined && ticketsCount !== undefined ? seatFare * ticketsCount : undefined
-  );
+  const total = totalFare;
 
   const due = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.due));
   const paid = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.paid));
-  const coachNumber = mostFrequent(extractLabelValues(text, TICKET_FIELD_LABELS.coachNumber))
-    .replace(/^\[|\]$/g, '');
-  const logoOperator = matchLogoOperator(logoText);
+  const coachNumber = mostFrequent(extractCoachValues(text), normalizedKey);
   const coachOperators = matchCoachOperators(coachNumber, routeFares);
-  const sameOperatorMatches = logoOperator && coachOperators.some(
-    (coachOperator) => normalizedKey(logoOperator) === normalizedKey(coachOperator),
-  );
-  const operator = sameOperatorMatches
-    ? logoOperator
-    : '';
-  const operatorWarning = sameOperatorMatches
-    ? ''
-    : logoOperator && coachOperators.length > 0
-      ? `${logoOperator} logo and ${coachOperators.join(', ')} coach match different operators. Please choose.`
-      : logoOperator || coachOperators.length > 0
-        ? `Only the ${logoOperator ? 'logo' : 'coach'} matched an operator. Please choose.`
-        : 'Could not match the ticket logo and coach to an operator. Please choose.';
+  const knownCoachOperators = coachOperators
+    .map((operator) => SUPPORTED_OPERATORS.find((name) => normalizedKey(name) === normalizedKey(operator)))
+    .filter((operator): operator is (typeof SUPPORTED_OPERATORS)[number] => Boolean(operator));
+  const operator = knownCoachOperators.length === 1 ? knownCoachOperators[0] : '';
+  const operatorWarning = knownCoachOperators.length > 1
+    ? 'This coach number matches more than one operator in Settings. Please choose.'
+    : knownCoachOperators.length === 0
+      ? 'This coach number was not found in Settings. Please choose an operator.'
+      : '';
 
   let cashReceived = '';
   let paymentMode: TicketScanValues['paymentMode'] = '';
@@ -284,7 +272,10 @@ export function extractTicketValues(text: string, logoText: string, routeFares: 
     operator,
     operatorWarning,
     coachNumber,
-    passengerName: mostFrequent(extractLabelValues(text, TICKET_FIELD_LABELS.passengerName)),
+    passengerName: cleanPassengerName(mostFrequent(
+      extractLabelValues(text, TICKET_FIELD_LABELS.passengerName),
+      (value) => normalizedKey(cleanPassengerName(value)),
+    )),
     phoneNumber: phone.replace(/\D/g, ''),
     travelDate,
     dateNeedsConfirmation,
@@ -296,10 +287,5 @@ export function extractTicketValues(text: string, logoText: string, routeFares: 
       ? total !== undefined && paid !== undefined ? String(Math.max(0, total - paid)) : ''
       : String(due),
     paymentMode,
-    pnr: mostFrequent(extractLabelValues(text, TICKET_FIELD_LABELS.pnr)),
   };
-}
-
-export function detectLogoOperator(logoText: string): string {
-  return matchLogoOperator(logoText);
 }
