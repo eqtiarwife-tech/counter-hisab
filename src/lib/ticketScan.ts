@@ -8,6 +8,7 @@ export const TICKET_FIELD_LABELS = {
   seats: ['Seat Numbers', 'Seat Number', 'Seat No.', 'Seats', 'Seat No', 'Seat'],
   travelDate: ['Journey Date', 'Departure Date', 'Travel Date', 'Date'],
   totalFare: ['Total Fare'],
+  seatFare: ['Seat Fare'],
   toPlace: ['To'],
   due: ['Balance Due', 'Due Amount', 'Due'],
   paid: ['Amount Paid', 'Paid Amount', 'Cash Received', 'Paid'],
@@ -18,6 +19,7 @@ export const SUPPORTED_OPERATORS = ['Ena', 'Lal Sabuj', 'Imperial'] as const;
 export interface TicketScanValues {
   operator: string;
   operatorWarning: string;
+  fareWarning: string;
   coachNumber: string;
   passengerName: string;
   phoneNumber: string;
@@ -29,6 +31,13 @@ export interface TicketScanValues {
   cashReceived: string;
   due: string;
   paymentMode: 'due' | 'paid' | '';
+}
+
+export interface TicketAmountReadings {
+  totalFare?: string[];
+  seatFare?: string[];
+  due?: string[];
+  paid?: string[];
 }
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -116,27 +125,21 @@ function readMoney(values: string[]): number | undefined {
 }
 
 function parseTravelDate(raw: string): { value: string; ambiguous: boolean } {
-  const value = raw.trim();
-  const iso = value.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  if (iso) return validIsoDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const match = raw.trim().match(
+    /^(\d{1,2})(?:st|nd|rd|th)?[\s,./-]+([A-Za-z]{3,9})\.?[\s,./-]+(\d{4})$/i,
+  );
+  if (!match) return { value: '', ambiguous: false };
 
-  const numeric = value.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
-  if (numeric) {
-    const first = Number(numeric[1]);
-    const second = Number(numeric[2]);
-    if (first <= 12 && second <= 12 && first !== second) {
-      return { value: '', ambiguous: true };
-    }
-    const day = first > 12 ? first : second > 12 ? second : first;
-    const month = first > 12 ? second : second > 12 ? first : first;
-    return validIsoDate(Number(numeric[3]), month, day);
-  }
-
-  if (!/\b\d{4}\b/.test(value)) return { value: '', ambiguous: false };
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) return { value: '', ambiguous: false };
-  const date = new Date(parsed);
-  return validIsoDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
+  const monthNames = [
+    ['jan', 'january'], ['feb', 'february'], ['mar', 'march'],
+    ['apr', 'april'], ['may'], ['jun', 'june'],
+    ['jul', 'july'], ['aug', 'august'], ['sep', 'september'],
+    ['oct', 'october'], ['nov', 'november'], ['dec', 'december'],
+  ];
+  const monthToken = match[2].toLowerCase().replace(/\.$/, '');
+  const month = monthNames.findIndex((names) => names.includes(monthToken)) + 1;
+  if (!month) return { value: '', ambiguous: false };
+  return validIsoDate(Number(match[3]), month, Number(match[1]));
 }
 
 function validIsoDate(year: number, month: number, day: number): { value: string; ambiguous: boolean } {
@@ -165,7 +168,30 @@ function extractCoachCode(value: string): string {
   return withoutBrackets.match(/^[A-Za-z0-9]+/)?.[0] ?? '';
 }
 
-function extractCoachValues(text: string): string[] {
+function resolveCoachCode(firstLine: string, nextLine: string, routeFares: RouteFares): string {
+  const firstText = firstLine.trim();
+  const baseCode = extractCoachCode(firstText);
+  if (!baseCode || !nextLine || /[\s-]/.test(firstText.replace(/[\[\]()]/g, ''))) return baseCode;
+
+  const joinedCode = extractCoachCode(
+    `${firstText}${nextLine.replace(/[\[\]()\s]/g, '')}`,
+  );
+  if (!joinedCode || joinedCode === baseCode) return baseCode;
+
+  const savedCodes = new Set(
+    Object.values(routeFares).flatMap((coaches) =>
+      Object.keys(coaches).map((coach) => normalizedKey(extractCoachCode(coach))),
+    ),
+  );
+  const baseIsSaved = savedCodes.has(normalizedKey(baseCode));
+  const joinedIsSaved = savedCodes.has(normalizedKey(joinedCode));
+  if (/^\d/.test(nextLine.trim()) || (joinedIsSaved && !baseIsSaved)) return joinedCode;
+  if (baseIsSaved) return baseCode;
+  if (/^[a-z]/.test(nextLine.trim())) return '';
+  return baseCode;
+}
+
+function extractCoachValues(text: string, routeFares: RouteFares): string[] {
   const matcher = /(?:^|[|¦]\s*|\s+)(?:Coach Number|Coach No\.?|Coach)(?:\s*[:：#-]\s*|\s+|$)(.*)$/i;
   const lines = text.replace(/\r/g, '\n').split('\n');
   const values: string[] = [];
@@ -174,22 +200,23 @@ function extractCoachValues(text: string): string[] {
     const match = lines[index].trim().match(matcher);
     if (!match) continue;
 
-    let value = cleanValue(match[1] ?? '');
-    const inlineValue = Boolean(value);
-    let continuationLines = 0;
-    if (!inlineValue) {
-      for (let nextIndex = index + 1; nextIndex < lines.length; nextIndex += 1) {
-        const nextLine = lines[nextIndex].trim();
-        if (!nextLine || containsAnotherLabel(nextLine)) break;
-        value += nextLine.replace(/[\[\]()\s]/g, '');
-        index = nextIndex;
-        continuationLines += 1;
-        if (continuationLines >= 2) break;
-      }
+    let firstLine = cleanValue(match[1] ?? '');
+    let firstValueIndex = index;
+    if (!firstLine) {
+      firstValueIndex = index + 1;
+      firstLine = lines[firstValueIndex]?.trim() ?? '';
     }
+    if (!firstLine || containsAnotherLabel(firstLine)) continue;
 
-    const coachCode = extractCoachCode(value);
+    const nextLineIndex = firstValueIndex + 1;
+    const nextLine = lines[nextLineIndex]?.trim() ?? '';
+    const coachCode = resolveCoachCode(
+      firstLine,
+      nextLine && !containsAnotherLabel(nextLine) ? nextLine : '',
+      routeFares,
+    );
     if (coachCode) values.push(coachCode);
+    if (nextLine && !containsAnotherLabel(nextLine) && coachCode) index = nextLineIndex;
   }
   return values;
 }
@@ -215,11 +242,15 @@ function matchCoachOperators(coach: string, routeFares: RouteFares): string[] {
     .map(([operator]) => operator);
 }
 
-export function extractTicketValues(text: string, routeFares: RouteFares): TicketScanValues {
+export function extractTicketValues(
+  text: string,
+  routeFares: RouteFares,
+  amountReadings?: TicketAmountReadings,
+): TicketScanValues {
   const dateText = text
     .split(/\r?\n/)
     .map((line) => line.replace(
-      /\b(?:issued\s+on|issue\s+date)\b.*?(?=\b(?:journey\s+date|departure\s+date|travel\s+date)\b|$)/ig,
+      /\b(?:issued\s+on|issue\s+date)\b.*?(?=\b(?:journey\s+date|departure\s+date|travel\s+date|date)\b|$)/ig,
       '',
     ))
     .join('\n');
@@ -231,12 +262,25 @@ export function extractTicketValues(text: string, routeFares: RouteFares): Ticke
 
   const seatValues = extractLabelValues(text, TICKET_FIELD_LABELS.seats);
   const ticketsCount = countSeats(seatValues);
-  const totalFare = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.totalFare));
-  const total = totalFare;
+  const totalFare = readMoney(
+    amountReadings?.totalFare ?? extractLabelValues(text, TICKET_FIELD_LABELS.totalFare),
+  );
+  const seatFare = readMoney(
+    amountReadings?.seatFare ?? extractLabelValues(text, TICKET_FIELD_LABELS.seatFare),
+  );
+  const due = readMoney(amountReadings?.due ?? extractLabelValues(text, TICKET_FIELD_LABELS.due));
+  const paid = readMoney(amountReadings?.paid ?? extractLabelValues(text, TICKET_FIELD_LABELS.paid));
+  const calculatedTotal = seatFare !== undefined && ticketsCount !== undefined
+    ? seatFare * ticketsCount
+    : undefined;
+  const total = totalFare ?? calculatedTotal;
+  const fareWarning = totalFare !== undefined &&
+    calculatedTotal !== undefined &&
+    totalFare !== calculatedTotal
+    ? `Total Fare (${totalFare}) does not match Seat Fare (${seatFare}) × Tickets (${ticketsCount}). Check the printed amount.`
+    : '';
 
-  const due = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.due));
-  const paid = readMoney(extractLabelValues(text, TICKET_FIELD_LABELS.paid));
-  const coachNumber = mostFrequent(extractCoachValues(text), normalizedKey);
+  const coachNumber = mostFrequent(extractCoachValues(text, routeFares), normalizedKey);
   const coachOperators = matchCoachOperators(coachNumber, routeFares);
   const knownCoachOperators = coachOperators
     .map((operator) => SUPPORTED_OPERATORS.find((name) => normalizedKey(name) === normalizedKey(operator)))
@@ -271,6 +315,7 @@ export function extractTicketValues(text: string, routeFares: RouteFares): Ticke
   return {
     operator,
     operatorWarning,
+    fareWarning,
     coachNumber,
     passengerName: cleanPassengerName(mostFrequent(
       extractLabelValues(text, TICKET_FIELD_LABELS.passengerName),

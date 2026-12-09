@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { Worker } from 'tesseract.js';
+import type { Line, Worker } from 'tesseract.js';
 import { Camera, ImagePlus, ScanLine, X } from 'lucide-react';
 import type { RouteFares } from '../types/ledger';
 import {
   extractTicketValues,
   SUPPORTED_OPERATORS,
+  TICKET_FIELD_LABELS,
+  type TicketAmountReadings,
   type TicketScanValues,
 } from '../lib/ticketScan';
 
@@ -19,13 +21,17 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
   const width = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
   const height = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
   if (!width || !height) throw new Error('The ticket image has no readable dimensions.');
-  const scale = Math.min(1100 / width, 1800 / height);
+  const cropX = width * 0.06;
+  const cropY = height * 0.06;
+  const cropWidth = width - cropX * 2;
+  const cropHeight = height - cropY * 2;
+  const scale = Math.min(1100 / cropWidth, 1800 / cropHeight);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.width = Math.max(1, Math.round(cropWidth * scale));
+  canvas.height = Math.max(1, Math.round(cropHeight * scale));
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('This browser could not prepare the ticket image.');
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
 
   const image = context.getImageData(0, 0, canvas.width, canvas.height);
   const contrast = 1.35;
@@ -38,6 +44,186 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
   }
   context.putImageData(image, 0, 0);
   return canvas;
+};
+
+type AmountField = keyof TicketAmountReadings;
+
+const AMOUNT_LABELS: Array<{ field: AmountField; labels: readonly string[] }> = [
+  { field: 'totalFare', labels: TICKET_FIELD_LABELS.totalFare },
+  { field: 'seatFare', labels: TICKET_FIELD_LABELS.seatFare },
+  { field: 'due', labels: TICKET_FIELD_LABELS.due },
+  { field: 'paid', labels: TICKET_FIELD_LABELS.paid },
+];
+
+interface AmountLabelMatch {
+  field: AmountField;
+  start: number;
+  end: number;
+}
+
+interface AmountCrop {
+  field: AmountField;
+  canvas: HTMLCanvasElement;
+}
+
+const normalizeOcrWord = (word: string): string => word.replace(/[^A-Za-z]/g, '').toLowerCase();
+
+const getOcrLines = (blocks: Array<{ paragraphs: Array<{ lines: Line[] }> }> | null): Line[] =>
+  (blocks ?? [])
+    .flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines))
+    .sort((left, right) => left.bbox.y0 - right.bbox.y0 || left.bbox.x0 - right.bbox.x0);
+
+const findLabelMatches = (line: Line): AmountLabelMatch[] => {
+  const words = line.words.map((word) => normalizeOcrWord(word.text));
+  const allMatches: AmountLabelMatch[] = [];
+
+  AMOUNT_LABELS.forEach(({ field, labels }) => {
+    [...labels]
+      .sort((left, right) => right.length - left.length)
+      .forEach((label) => {
+        const labelWords = label.split(/\s+/).map(normalizeOcrWord);
+        for (let start = 0; start <= words.length - labelWords.length; start += 1) {
+          if (labelWords.every((word, offset) => words[start + offset] === word)) {
+            allMatches.push({ field, start, end: start + labelWords.length - 1 });
+          }
+        }
+      });
+  });
+
+  return allMatches
+    .sort((left, right) => left.start - right.start || right.end - left.end)
+    .filter((match, index, matches) => !matches.slice(0, index).some(
+      (previous) => match.start <= previous.end,
+    ));
+};
+
+const hasAnyTicketLabel = (line: Line): boolean => {
+  const words = line.words.map((word) => normalizeOcrWord(word.text));
+  return Object.values(TICKET_FIELD_LABELS).flat().some((label) => {
+    const labelWords = label.split(/\s+/).map(normalizeOcrWord);
+    return words.some((_, start) => labelWords.every(
+      (word, offset) => words[start + offset] === word,
+    ));
+  });
+};
+
+const cropAndEnlarge = (
+  source: HTMLCanvasElement,
+  bounds: { left: number; top: number; right: number; bottom: number },
+): HTMLCanvasElement | null => {
+  const left = Math.max(0, Math.floor(bounds.left) - 2);
+  const top = Math.max(0, Math.floor(bounds.top) - 3);
+  const right = Math.min(source.width, Math.ceil(bounds.right) + 2);
+  const bottom = Math.min(source.height, Math.ceil(bounds.bottom) + 3);
+  const width = right - left;
+  const height = bottom - top;
+  if (width < 2 || height < 2) return null;
+
+  const scale = 2;
+  const crop = document.createElement('canvas');
+  crop.width = width * scale;
+  crop.height = height * scale;
+  const context = crop.getContext('2d');
+  if (!context) throw new Error('This browser could not prepare amount fields.');
+  context.drawImage(source, left, top, width, height, 0, 0, crop.width, crop.height);
+  return crop;
+};
+
+const makeAmountCrops = (source: HTMLCanvasElement, lines: Line[]): AmountCrop[] => {
+  const crops: AmountCrop[] = [];
+  lines.forEach((line, lineIndex) => {
+    const matches = findLabelMatches(line);
+    if (!matches.length) return;
+    const allLabels = Object.values(TICKET_FIELD_LABELS).flat();
+    const allLabelStarts = line.words.flatMap((_, index) =>
+      allLabels.some((label) => {
+        const labelWords = label.split(/\s+/).map(normalizeOcrWord);
+        return labelWords.every(
+          (word, offset) => normalizeOcrWord(line.words[index + offset]?.text ?? '') === word,
+        );
+      }) ? [index] : [],
+    );
+
+    matches.forEach((match) => {
+      const lastWord = line.words[match.end];
+      const nextLabelStart = allLabelStarts.find((index) => index > match.end);
+      const right = nextLabelStart === undefined
+        ? line.bbox.x1
+        : line.words[nextLabelStart].bbox.x0;
+      const hasInlineDigits = line.words
+        .slice(match.end + 1, nextLabelStart)
+        .some((word) => /\d/.test(word.text));
+
+      let bounds = {
+        left: lastWord.bbox.x1,
+        top: line.bbox.y0,
+        right,
+        bottom: line.bbox.y1,
+      };
+      if (!hasInlineDigits) {
+        const nextLine = lines[lineIndex + 1];
+        if (!nextLine || hasAnyTicketLabel(nextLine) || !/\d/.test(nextLine.text)) return;
+        bounds = {
+          left: nextLine.bbox.x0,
+          top: nextLine.bbox.y0,
+          right: nextLine.bbox.x1,
+          bottom: nextLine.bbox.y1,
+        };
+      }
+
+      const canvas = cropAndEnlarge(source, bounds);
+      if (canvas) crops.push({ field: match.field, canvas });
+    });
+  });
+  return crops;
+};
+
+const readAmountFields = async (
+  worker: Worker,
+  source: HTMLCanvasElement,
+  lines: Line[],
+): Promise<TicketAmountReadings> => {
+  const crops = makeAmountCrops(source, lines);
+  const readings: Required<TicketAmountReadings> = {
+    totalFare: [],
+    seatFare: [],
+    due: [],
+    paid: [],
+  };
+  if (!crops.length) return readings;
+
+  const gap = 24;
+  const width = Math.max(...crops.map(({ canvas }) => canvas.width));
+  const height = crops.reduce((total, { canvas }) => total + canvas.height + gap, gap);
+  const composite = document.createElement('canvas');
+  composite.width = width;
+  composite.height = height;
+  const context = composite.getContext('2d');
+  if (!context) throw new Error('This browser could not prepare amount fields.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+
+  const bands: Array<{ field: AmountField; top: number; bottom: number }> = [];
+  let top = gap;
+  crops.forEach(({ field, canvas }) => {
+    context.drawImage(canvas, 0, top);
+    bands.push({ field, top, bottom: top + canvas.height });
+    top += canvas.height + gap;
+  });
+
+  await worker.setParameters({ tessedit_char_whitelist: '0123456789,.' });
+  try {
+    const result = await worker.recognize(composite, {}, { text: true, blocks: true });
+    const lines = getOcrLines(result.data.blocks);
+    lines.forEach((line) => {
+      const center = (line.bbox.y0 + line.bbox.y1) / 2;
+      const band = bands.find(({ top: bandTop, bottom }) => center >= bandTop && center <= bottom);
+      if (band) readings[band.field].push(line.text);
+    });
+  } finally {
+    await worker.setParameters({ tessedit_char_whitelist: '' });
+  }
+  return readings;
 };
 
 const playScanSound = async (audio: AudioContext, success: boolean): Promise<void> => {
@@ -169,15 +355,29 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     if (reading) return;
     setReading(true);
     setScanError('');
+    let textWasRead = false;
     try {
       const canvas = prepareCanvas(source);
       const worker = englishWorkerRef.current;
       if (!worker) throw new Error('The English scanner is still preparing. Try again shortly.');
-      const ticketResult = await worker.recognize(canvas);
+      const ticketResult = await worker.recognize(canvas, {}, { text: true, blocks: true });
       const ticketText = ticketResult.data.text.trim();
       if (ticketText.length < 8) throw new Error('No readable ticket text was found.');
 
-      const extracted = extractTicketValues(ticketText, routeFares);
+      textWasRead = true;
+      const emptyAmounts: Required<TicketAmountReadings> = {
+        totalFare: [],
+        seatFare: [],
+        due: [],
+        paid: [],
+      };
+      setForm(extractTicketValues(ticketText, routeFares, emptyAmounts));
+      const amountReadings = await readAmountFields(
+        worker,
+        canvas,
+        getOcrLines(ticketResult.data.blocks),
+      );
+      const extracted = extractTicketValues(ticketText, routeFares, amountReadings);
       setForm(extracted);
       setDueFromTicket(extracted.paymentMode === 'due');
       if (audioContextRef.current) {
@@ -185,7 +385,9 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not read this ticket.';
-      setScanError(`Could not read the ticket. ${message} Scan again.`);
+      setScanError(textWasRead
+        ? `Could not check the printed amounts. ${message} Fill any highlighted amount fields by hand.`
+        : `Could not read the ticket. ${message} Scan again.`);
       vibrateAfterFailure();
       if (audioContextRef.current) {
         void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
@@ -271,7 +473,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const coachMissing = !form?.coachNumber.trim();
   const dateMissing = !form?.travelDate;
   const operatorMissing = !form?.operator;
-  const canConfirm = Boolean(form && !totalMissing && !coachMissing && !dateMissing && !operatorMissing);
+  const canConfirm = Boolean(form && !reading && !totalMissing && !coachMissing && !dateMissing && !operatorMissing);
   const fieldsNotFound = form
     ? [
       ['Passenger name', form.passengerName],
@@ -408,7 +610,14 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 The journey date is ambiguous. Select the correct journey date; issue date is ignored.
               </p>
             )}
-            {fieldsNotFound.length > 0 && (
+            {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
+            {reading && <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">Checking printed amounts...</p>}
+            {form.fareWarning && (
+              <p role="alert" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
+                {form.fareWarning}
+              </p>
+            )}
+            {!reading && fieldsNotFound.length > 0 && (
               <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">
                 Not found on the ticket (left blank): {fieldsNotFound.join(', ')}.
               </p>
@@ -452,7 +661,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
               {renderField('due', 'Due', { numeric: true })}
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setForm(null)} className="min-h-[48px] px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold">
+              <button type="button" onClick={() => setForm(null)} disabled={reading} className="min-h-[48px] px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold disabled:opacity-50">
                 Scan again
               </button>
               <button

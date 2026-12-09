@@ -8,7 +8,7 @@ test('votes across repeated stubs, ignores issue date, and matches operator from
     'Mobile: +880 1712-345678',
     'Coach: [90-Mirpur-Khulna]',
     'Seat Number: F2',
-    'Journey Date: 25/12/2026',
+    'Journey Date: 25 December 2026',
     'Issued On: 09/12/2026',
     'Total Fare: BDT. 1,300.00',
     'To: Dhaka (Mirpur-10)',
@@ -31,33 +31,48 @@ test('votes across repeated stubs, ignores issue date, and matches operator from
   assert.equal(result.due, '300');
 });
 
-test('does not infer total taka from seat fare when Total Fare is absent', () => {
+test('uses Seat Fare times the seat count only when Total Fare is absent', () => {
   const result = extractTicketValues(
     'Coach: 225lak\nSeats: A3, A4\nSeat Fare: BDT 500',
     {},
   );
 
   assert.equal(result.tickets, '2');
-  assert.equal(result.totalTaka, '');
+  assert.equal(result.totalTaka, '1000');
 });
 
-test('does not use an ambiguous journey date or an issue date', () => {
+test('leaves numeric-only dates blank and ignores Issue Date', () => {
   const result = extractTicketValues(
     'Date: 01/02/2026\nIssue Date: 09/12/2026\nCoach: 225lak\nTotal Fare: 900',
     {},
   );
 
   assert.equal(result.travelDate, '');
-  assert.equal(result.dateNeedsConfirmation, true);
+  assert.equal(result.dateNeedsConfirmation, false);
 });
 
 test('keeps a journey date when an issue date follows it on the same line', () => {
   const result = extractTicketValues(
-    'Journey Date: 25/12/2026 | Issue Date: 09/12/2026',
+    'Journey Date: 25 Dec 2026 | Issue Date: 09 Dec 2026',
     {},
   );
 
   assert.equal(result.travelDate, '2026-12-25');
+});
+
+test('uses Date after Issue Date on the same line', () => {
+  const result = extractTicketValues(
+    'Issue Date: 9 Dec 2026 | Date: 25 Dec 2026',
+    {},
+  );
+
+  assert.equal(result.travelDate, '2026-12-25');
+});
+
+test('uses word-month date parts without a browser text-date parser', () => {
+  const result = extractTicketValues('Travel Date: 7 September 2026', {});
+
+  assert.equal(result.travelDate, '2026-09-07');
 });
 
 test('reads only the leading coach code and joins a broken coach value', () => {
@@ -68,6 +83,26 @@ test('reads only the leading coach code and joins a broken coach value', () => {
 
   assert.equal(result.coachNumber, '225lak');
   assert.equal(result.operator, 'Imperial');
+});
+
+test('joins a coach code split after its label when the full code matches Settings', () => {
+  const result = extractTicketValues(
+    'Coach: 22\n5-Mirpur-Khulna',
+    { Ena: { '225-Mirpur-Khulna': [] } },
+  );
+
+  assert.equal(result.coachNumber, '225');
+  assert.equal(result.operator, 'Ena');
+});
+
+test('preserves leading zeroes in the coach code', () => {
+  const result = extractTicketValues(
+    'Coach: [0090-Mirpur-Khulna]',
+    { Ena: { '0090-Mirpur-Khulna': [] } },
+  );
+
+  assert.equal(result.coachNumber, '0090');
+  assert.equal(result.operator, 'Ena');
 });
 
 test('stops the coach code before a route separated by a space', () => {
@@ -128,4 +163,52 @@ test('does not include unrelated trailing label values in extracted fields', () 
 
   assert.equal(result.passengerName, 'Alice Example');
   assert.equal(result.toPlace, 'Dhaka');
+});
+
+test('uses restricted amount readings and warns when Total Fare differs from Seat Fare total', () => {
+  const result = extractTicketValues(
+    'Seats: A3, A4\nTotal Fare: 1,200.00\nSeat Fare: 500.00',
+    {},
+    {
+      totalFare: ['1,200.00', '1,200.00', '1,800.00'],
+      seatFare: ['500.00', '500.00', '500.00'],
+    },
+  );
+
+  assert.equal(result.tickets, '2');
+  assert.equal(result.totalTaka, '1200');
+  assert.match(result.fareWarning, /does not match/);
+});
+
+test('recognizes the saved coach owner for each supported operator', () => {
+  const companies = [
+    { name: 'Lal Sabuj', coach: 'LS-05' },
+    { name: 'Ena', coach: '90-Mirpur-Khulna' },
+    { name: 'Imperial', coach: '225lak' },
+  ] as const;
+
+  companies.forEach(({ name, coach }) => {
+    const result = extractTicketValues(
+      [
+        'Name: Sample Passenger',
+        'Mobile: 01712345678',
+        `Coach: ${coach}`,
+        'Seats: A3, A4',
+        'Journey Date: 25 Dec 2026',
+        'To: Dhaka (Mirpur-10)',
+        'Total Fare: BDT 1,300.00',
+      ].join('\n'),
+      { [name]: { [coach]: [] } },
+      { totalFare: ['1,300.00'], seatFare: [] },
+    );
+
+    assert.equal(result.operator, name);
+    assert.equal(result.passengerName, 'Sample Passenger');
+    assert.equal(result.phoneNumber, '01712345678');
+    assert.equal(result.coachNumber, coach.match(/^[A-Za-z0-9]+/)?.[0] ?? '');
+    assert.equal(result.travelDate, '2026-12-25');
+    assert.equal(result.toPlace, 'Dhaka');
+    assert.equal(result.tickets, '2');
+    assert.equal(result.totalTaka, '1300');
+  });
 });
