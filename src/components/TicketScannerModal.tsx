@@ -335,14 +335,20 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const englishWorkerRef = useRef<Worker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const completionTimerRef = useRef<number | null>(null);
+  const autoCaptureTimerRef = useRef<number | null>(null);
+  const sweepFrameRef = useRef<number | null>(null);
+  const captureInProgressRef = useRef(false);
+  const captureAttemptedRef = useRef(false);
   const [cameraError, setCameraError] = useState('');
   const [scanError, setScanError] = useState('');
   const [reading, setReading] = useState(false);
   const [workerReady, setWorkerReady] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [workerError, setWorkerError] = useState('');
-  const [scanStatus, setScanStatus] = useState<'scanning' | 'candidate' | 'complete'>('scanning');
-  const [autoMessage, setAutoMessage] = useState('');
+  const [scanStatus, setScanStatus] = useState<'scanning' | 'complete'>('scanning');
+  const [scanLineProgress, setScanLineProgress] = useState(0);
+  const [scanLineDuration, setScanLineDuration] = useState(2500);
+  const [scanLineMoving, setScanLineMoving] = useState(false);
   const [form, setForm] = useState<TicketScanValues | null>(null);
   const [dueFromTicket, setDueFromTicket] = useState(false);
 
@@ -361,7 +367,10 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     setCameraReady(false);
     setWorkerError('');
     setScanStatus('scanning');
-    setAutoMessage('');
+    setScanLineProgress(0);
+    setScanLineMoving(false);
+    captureInProgressRef.current = false;
+    captureAttemptedRef.current = false;
     setForm(null);
     if (typeof window.AudioContext === 'function') {
       audioContextRef.current = new AudioContext();
@@ -424,6 +433,15 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         window.clearTimeout(completionTimerRef.current);
         completionTimerRef.current = null;
       }
+      if (autoCaptureTimerRef.current !== null) {
+        window.clearTimeout(autoCaptureTimerRef.current);
+        autoCaptureTimerRef.current = null;
+      }
+      if (sweepFrameRef.current !== null) {
+        window.cancelAnimationFrame(sweepFrameRef.current);
+        sweepFrameRef.current = null;
+      }
+      captureInProgressRef.current = false;
       if (english) void english.terminate().catch((error: unknown) => console.error('Could not stop English OCR worker:', error));
       if (audio) void audio.close().catch((error: unknown) => console.error('Could not stop scan audio:', error));
     };
@@ -455,117 +473,128 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       };
   }, [routeFares]);
 
+  const captureFrame = useCallback(async () => {
+    if (captureInProgressRef.current) return;
+    const video = videoRef.current;
+    if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      setScanError('The camera is not ready yet. Wait for the picture, then tap Scan.');
+      return;
+    }
+
+    captureInProgressRef.current = true;
+    captureAttemptedRef.current = true;
+    setReading(true);
+    setScanError('');
+    setScanLineMoving(false);
+    if (autoCaptureTimerRef.current !== null) {
+      window.clearTimeout(autoCaptureTimerRef.current);
+      autoCaptureTimerRef.current = null;
+    }
+    if (sweepFrameRef.current !== null) {
+      window.cancelAnimationFrame(sweepFrameRef.current);
+      sweepFrameRef.current = null;
+    }
+
+    try {
+      const values = await recognizeTicket(video);
+      const isComplete = evaluateTicketFrame(values, '', 0).complete;
+      setScanStatus(isComplete ? 'complete' : 'scanning');
+      setDueFromTicket(values.paymentMode === 'due');
+      stopCamera();
+      if (isComplete) {
+        navigator.vibrate?.(70);
+        if (audioContextRef.current) {
+          void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
+        }
+        completionTimerRef.current = window.setTimeout(() => {
+          completionTimerRef.current = null;
+          setForm(values);
+        }, 350);
+      } else {
+        setForm(values);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'OCR could not read this frame.';
+      setScanError(`Could not read the ticket. ${message} Tap Scan to try again.`);
+      vibrateAfterFailure();
+      if (audioContextRef.current) {
+        void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
+      }
+    } finally {
+      captureInProgressRef.current = false;
+      setReading(false);
+    }
+  }, [recognizeTicket, stopCamera]);
+
   useEffect(() => {
     if (!open || !cameraReady || !workerReady) return undefined;
     let active = true;
-    let inFlight = false;
-    let completed = false;
-    let timer: number | null = null;
-    let previousSignature = '';
-    let consecutiveMatches = 0;
-    let timeoutMessageShown = false;
-    const scanStartedAt = Date.now();
+    let remaining = 2500;
+    let segmentStartedAt = 0;
 
-    const scheduleNext = (delay: number) => {
-      if (!active || completed || document.hidden || timer !== null) return;
-      timer = window.setTimeout(() => {
-        timer = null;
-        void scanFrame();
-      }, delay);
-    };
-
-    const completeScan = (values: TicketScanValues) => {
-      completed = true;
-      setScanStatus('complete');
-      setAutoMessage('');
-      stopCamera();
-      navigator.vibrate?.(70);
-      if (audioContextRef.current) {
-        void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
-      }
-      completionTimerRef.current = window.setTimeout(() => {
-        if (!active) return;
-        setDueFromTicket(values.paymentMode === 'due');
-        setForm(values);
-      }, 350);
-    };
-
-    const scanFrame = async () => {
-      if (!active || completed || document.hidden || inFlight) return;
-      const video = videoRef.current;
-      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        if (!timeoutMessageShown && Date.now() - scanStartedAt >= 15_000) {
-          setAutoMessage('Still scanning — hold the whole ticket inside the guide.');
-          timeoutMessageShown = true;
-        }
-        scheduleNext(1500);
-        return;
-      }
-
-      inFlight = true;
-      setReading(true);
-      const frameStartedAt = Date.now();
-      try {
-        const values = await recognizeTicket(video);
-        if (!active || completed || document.hidden) return;
-        setScanError('');
-        const decision = evaluateTicketFrame(values, previousSignature, consecutiveMatches);
-        if (!decision.complete) {
-          previousSignature = '';
-          consecutiveMatches = 0;
-          setScanStatus('scanning');
-        } else {
-          previousSignature = decision.signature;
-          consecutiveMatches = decision.consecutiveFrames;
-          setScanStatus('candidate');
-          if (decision.accepted) completeScan(values);
-        }
-      } catch (error) {
-        if (!active || completed || document.hidden) return;
-        const message = error instanceof Error ? error.message : 'OCR could not read this frame.';
-        setScanError(`Could not read this frame (${message}). Continuing to scan.`);
-        previousSignature = '';
-        consecutiveMatches = 0;
-        setScanStatus('scanning');
-      } finally {
-        inFlight = false;
-        setReading(false);
-        if (active && !completed && !document.hidden) {
-          if (!timeoutMessageShown && Date.now() - scanStartedAt >= 15_000) {
-            setAutoMessage('Still scanning — hold the whole ticket inside the guide.');
-            timeoutMessageShown = true;
-          }
-          scheduleNext(Math.max(0, 1500 - (Date.now() - frameStartedAt)));
-        }
-      }
+    const beginSweep = () => {
+      if (
+        !active ||
+        captureInProgressRef.current ||
+        captureAttemptedRef.current ||
+        autoCaptureTimerRef.current !== null ||
+        document.hidden
+      ) return;
+      segmentStartedAt = Date.now();
+      setScanLineDuration(remaining);
+      setScanLineMoving(true);
+      sweepFrameRef.current = window.requestAnimationFrame(() => {
+        sweepFrameRef.current = null;
+        setScanLineProgress(100);
+      });
+      autoCaptureTimerRef.current = window.setTimeout(() => {
+        autoCaptureTimerRef.current = null;
+        void captureFrame();
+      }, remaining);
     };
 
     const handleVisibilityChange = () => {
       const tracks = streamRef.current?.getVideoTracks() ?? [];
       tracks.forEach((track) => { track.enabled = !document.hidden; });
       if (document.hidden) {
-        if (timer !== null) window.clearTimeout(timer);
-        timer = null;
+        if (autoCaptureTimerRef.current !== null) {
+          remaining = Math.max(0, remaining - (Date.now() - segmentStartedAt));
+          window.clearTimeout(autoCaptureTimerRef.current);
+          autoCaptureTimerRef.current = null;
+          setScanLineProgress(100 * (1 - remaining / 2500));
+          setScanLineMoving(false);
+        }
+        if (sweepFrameRef.current !== null) {
+          window.cancelAnimationFrame(sweepFrameRef.current);
+          sweepFrameRef.current = null;
+        }
       } else {
-        scheduleNext(0);
+        beginSweep();
       }
     };
 
+    setScanLineProgress(0);
+    setScanLineMoving(false);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     handleVisibilityChange();
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (timer !== null) window.clearTimeout(timer);
-      if (completionTimerRef.current !== null) {
-        window.clearTimeout(completionTimerRef.current);
-        completionTimerRef.current = null;
+      if (autoCaptureTimerRef.current !== null) {
+        window.clearTimeout(autoCaptureTimerRef.current);
+        autoCaptureTimerRef.current = null;
+      }
+      if (sweepFrameRef.current !== null) {
+        window.cancelAnimationFrame(sweepFrameRef.current);
+        sweepFrameRef.current = null;
       }
     };
-  }, [cameraReady, open, recognizeTicket, stopCamera, workerReady]);
+  }, [cameraReady, captureFrame, open, workerReady]);
 
   const scanGalleryImage = async (file: File | undefined) => {
-    if (!file || reading) return;
+    if (!file || captureInProgressRef.current) return;
+    captureInProgressRef.current = true;
+    captureAttemptedRef.current = true;
     setReading(true);
     setScanError('');
     const url = URL.createObjectURL(file);
@@ -574,11 +603,12 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       image.src = url;
       await image.decode();
       const values = await recognizeTicket(image);
-      setScanStatus('complete');
+      const isComplete = evaluateTicketFrame(values, '', 0).complete;
+      setScanStatus(isComplete ? 'complete' : 'scanning');
       setDueFromTicket(values.paymentMode === 'due');
       setForm(values);
-      navigator.vibrate?.(70);
-      if (audioContextRef.current) {
+      if (isComplete) navigator.vibrate?.(70);
+      if (isComplete && audioContextRef.current) {
         void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
       }
     } catch (error) {
@@ -589,6 +619,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
       }
     } finally {
+      captureInProgressRef.current = false;
       setReading(false);
       URL.revokeObjectURL(url);
       if (galleryRef.current) galleryRef.current.value = '';
@@ -721,14 +752,25 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
             <p className="text-sm text-slate-600">Hold the whole ticket inside the guide. It is scanned automatically on this device.</p>
             <div className="relative overflow-hidden rounded-xl bg-black aspect-[4/5] max-h-[58vh]">
               <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
-              <div aria-hidden="true" className="pointer-events-none absolute inset-[6%] border-4 border-white/90 rounded-md shadow-[0_0_0_999px_rgba(0,0,0,0.2)]" />
+              <div aria-hidden="true" className="pointer-events-none absolute inset-[6%] border-4 border-white/90 rounded-md shadow-[0_0_0_999px_rgba(0,0,0,0.2)]">
+                {cameraReady && workerReady && (
+                  <div
+                    className="absolute inset-x-0 h-1 bg-cyan-300 shadow-[0_0_10px_3px_rgba(103,232,249,0.75)]"
+                    style={{
+                      top: `${scanLineProgress}%`,
+                      transform: 'translateY(-50%)',
+                      transition: scanLineMoving ? `top ${scanLineDuration}ms linear` : 'none',
+                    }}
+                  />
+                )}
+              </div>
               <div
                 role="status"
                 aria-label={scanStatus === 'complete' ? 'Ticket found' : 'Scanning ticket'}
                 className={`absolute top-3 right-3 w-16 h-16 rounded-full border-4 border-white shadow-lg ${
                   scanStatus === 'complete'
                     ? 'bg-green-500'
-                    : reading || scanStatus === 'candidate'
+                    : reading
                       ? 'bg-yellow-400'
                       : 'bg-white'
                 }`}
@@ -739,10 +781,21 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
             {workerError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">Could not prepare the scanner: {workerError}. Close and reopen Scan ticket to try again.</p>}
             {cameraError && <p role="alert" className="p-3 text-sm text-amber-900 bg-amber-100 rounded-lg">{cameraError}</p>}
             {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
-            {autoMessage && <p role="status" className="p-3 text-sm text-amber-900 bg-amber-100 rounded-lg">{autoMessage}</p>}
             <p className="text-center text-xs text-slate-500" aria-live="polite">
-              {reading ? 'Reading ticket…' : scanStatus === 'candidate' ? 'Checking the same values in another frame…' : 'Automatically checking every 1.5 seconds'}
+              {reading
+                ? 'Reading ticket…'
+                : cameraReady && workerReady
+                  ? 'Hold steady while the scan line moves.'
+                  : 'Preparing camera and English scanner…'}
             </p>
+            <button
+              type="button"
+              onClick={() => void captureFrame()}
+              disabled={reading || !cameraReady || !workerReady}
+              className="w-full min-h-[64px] flex items-center justify-center rounded-xl bg-blue-700 text-white text-xl font-bold hover:bg-blue-800 disabled:opacity-60"
+            >
+              {reading ? 'Reading…' : 'Scan'}
+            </button>
             {cameraError && <div className="grid grid-cols-1 gap-3">
               <button
                 type="button"
