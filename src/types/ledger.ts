@@ -5,7 +5,13 @@ export interface BusOperator {
   name: string;
   coaches: string[];
   defaultCommission: number;
+  specialCoachCommissions?: SpecialCoachCommission[];
   updatedAt?: unknown;
+}
+
+export interface SpecialCoachCommission {
+  coach: string;
+  rate: number;
 }
 
 export interface UserSettings {

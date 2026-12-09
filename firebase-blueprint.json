@@ -24,6 +24,10 @@
           "type": "array",
           "description": "Saved origin and destination places (max 200)."
         },
+        "dateFormatMigrationVersion": {
+          "type": "number",
+          "description": "One-time marker for migrating stored dates to ISO YYYY-MM-DD."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -33,7 +37,7 @@
     },
     "BusOperator": {
       "title": "BusOperator",
-      "description": "Bus operator configuration with coach numbers and default per-ticket commission.",
+      "description": "Bus operator configuration with coach numbers, a default per-ticket commission, and optional special coach rates.",
       "type": "object",
       "properties": {
         "workspaceId": {
@@ -59,6 +63,10 @@
         },
         "defaultCommission": {
           "type": "number"
+        },
+        "specialCoachCommissions": {
+          "type": "array",
+          "description": "Optional coach-specific per-ticket rates with no application-defined rate ceiling."
         },
         "updatedAt": {
           "type": "string",

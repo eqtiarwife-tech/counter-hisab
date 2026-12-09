@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatTaka } from '../lib/businessDay';
+import { calculateSaleCommission } from '../lib/commission';
 import type { BusOperator, ExpenseEntry, TicketSale } from '../types/ledger';
 
 interface LiveSummaryProps {
@@ -46,7 +47,7 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
     existing.totalTaka += Number(s.totalTaka) || 0;
     existing.cashReceived += Number(s.cashReceived) || 0;
     existing.due += Number(s.due) || 0;
-    existing.commission += Number(s.commission) || 0;
+    existing.commission += calculateSaleCommission(s, operators);
     opMap.set(key, existing);
   }
 
@@ -56,7 +57,10 @@ export const LiveSummary: React.FC<LiveSummaryProps> = ({
   const totalSales = sales.reduce((sum, s) => sum + (Number(s.totalTaka) || 0), 0);
   const totalCashReceived = sales.reduce((sum, s) => sum + (Number(s.cashReceived) || 0), 0);
   const totalDue = sales.reduce((sum, s) => sum + (Number(s.due) || 0), 0);
-  const totalCommission = sales.reduce((sum, s) => sum + (Number(s.commission) || 0), 0);
+  const totalCommission = sales.reduce(
+    (sum, s) => sum + calculateSaleCommission(s, operators),
+    0,
+  );
 
   const totalExpensesOut = expenses
     .filter((e) => e.entryType !== 'taken')

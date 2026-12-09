@@ -17,6 +17,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { BikashGrid } from './components/BikashGrid';
+import { CalendarDateField } from './components/CalendarDateField';
 import { ExpensesGrid } from './components/ExpensesGrid';
 import { LiveSummary } from './components/LiveSummary';
 import { MonthlySummary } from './components/MonthlySummary';
@@ -25,7 +26,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TicketSalesGrid } from './components/TicketSalesGrid';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
-  addDays,
+  adjustCalendarDate,
   formatDisplayDate,
   formatRolloverCountdown,
   getBusinessDate,
@@ -40,6 +41,7 @@ import {
   clearBusinessDayData,
   deleteBikashRow,
   deleteExpenseRow,
+  deleteOperator,
   deleteSaleRow,
   ensureWorkspaceDefaults,
   saveDailyOpeningCash,
@@ -54,6 +56,7 @@ import {
   updateBikashRow,
   updateExpenseRow,
   updateSaleRow,
+  type DateMigrationCounts,
 } from './lib/firestoreService';
 import {
   type RouteFares,
@@ -63,6 +66,7 @@ import {
   type ExpenseEntry,
   type TicketSale,
   type UserSettings,
+  type SpecialCoachCommission,
 } from './types/ledger';
 
 type MobileTab = 'sales' | 'expenses' | 'bikash' | 'summary';
@@ -72,6 +76,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [workspaceSetupError, setWorkspaceSetupError] = useState(false);
+  const [dateMigrationCounts, setDateMigrationCounts] = useState<DateMigrationCounts | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>('sales');
 
   const selectMobileTab = (tab: MobileTab) => {
@@ -158,7 +163,8 @@ export default function App() {
       setWorkspaceSetupError(false);
       if (nextUser) {
         try {
-          await ensureWorkspaceDefaults(nextUser.uid);
+          const migrationCounts = await ensureWorkspaceDefaults(nextUser.uid);
+          if (migrationCounts) setDateMigrationCounts(migrationCounts);
         } catch (err) {
           console.error('Failed ensuring defaults:', err);
           setWorkspaceSetupError(true);
@@ -299,12 +305,30 @@ export default function App() {
           row.tickets,
           row.operator,
           nextOps,
+          row.coachNumber,
         );
         if (nextComm !== row.commission) {
           await updateSaleRow(user.uid, row.id, { commission: nextComm });
         }
       }
     }
+  };
+
+  const handleUpdateSpecialCoachCommissions = async (
+    op: BusOperator,
+    specialCoachCommissions: SpecialCoachCommission[],
+  ) => {
+    if (!user) return;
+    await addOrUpdateOperator(user.uid, op.id, {
+      name: op.name,
+      defaultCommission: op.defaultCommission,
+      specialCoachCommissions,
+    });
+  };
+
+  const handleDeleteOperator = async (op: BusOperator) => {
+    if (!user) return;
+    await deleteOperator(op.id);
   };
 
   if (!authReady) {
@@ -392,8 +416,8 @@ export default function App() {
         <div className="max-w-lg p-5 bg-white border border-red-200 rounded-xl text-sm text-slate-700">
           <h1 className="font-bold text-red-800">Workspace setup failed</h1>
           <p className="mt-2">
-            Could not clean up saved coach and fare settings. Deploy the current
-            Firestore rules, then reload the app.
+            Could not finish workspace setup or convert legacy date entries. Deploy
+            the current Firestore rules, then reload the app.
           </p>
         </div>
       </div>
@@ -468,34 +492,73 @@ export default function App() {
 
       {/* Main Content */}
       <div className="max-w-[1440px] mx-auto px-3 md:px-4 pt-3.5 md:pt-6 space-y-4 md:space-y-9">
+        {dateMigrationCounts && (
+          <div
+            role="status"
+            className="p-3 border border-cyan-300 rounded-xl bg-cyan-50 text-sm text-cyan-950"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <strong>
+                  {dateMigrationCounts.error || dateMigrationCounts.skipped > 0
+                    ? 'Legacy date conversion needs attention'
+                    : 'Legacy date conversion complete'}
+                </strong>
+                {dateMigrationCounts.error && (
+                  <p role="alert" className="mt-1 text-xs text-red-800">
+                    {dateMigrationCounts.error} Deploy the current Firestore rules and reload to retry.
+                  </p>
+                )}
+                {dateMigrationCounts.skipped > 0 && (
+                  <p role="alert" className="mt-1 text-xs text-amber-900">
+                    {dateMigrationCounts.skipped} entries had dates that could not be parsed safely and were left unchanged.
+                  </p>
+                )}
+                <ul className="mt-1 text-xs space-y-0.5">
+                  <li>Ticket sales: {dateMigrationCounts.sales}</li>
+                  <li>Expenses: {dateMigrationCounts.expenses}</li>
+                  <li>Bikash entries: {dateMigrationCounts.bikash}</li>
+                  <li>Opening cash records: {dateMigrationCounts.openingCash}</li>
+                  {dateMigrationCounts.skipped > 0 && (
+                    <li>Left unchanged for review: {dateMigrationCounts.skipped}</li>
+                  )}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDateMigrationCounts(null)}
+                className="min-h-[36px] px-2.5 text-xs font-semibold border border-cyan-400 rounded-lg bg-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {/* Mobile Date & Opening Cash Cards */}
         <div className="md:hidden space-y-3">
           <div className="bg-cyan-100 border-2 border-cyan-500 rounded-2xl p-3 space-y-2.5">
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedDate(addDays(selectedDate, -1))}
+                onClick={() => setSelectedDate(adjustCalendarDate(selectedDate, -1, 'day'))}
                 aria-label="Previous day"
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-xl cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => {
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
-                    setSelectedDate(e.target.value);
-                  }
-                }}
-                aria-label="Select business day"
-                className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 text-base font-mono-num font-bold border border-cyan-400 rounded-xl bg-white text-slate-900 outline-none focus:border-cyan-700"
-              />
+              <div className="flex-1 min-w-0">
+                <CalendarDateField
+                  value={selectedDate}
+                  onChange={setSelectedDate}
+                  ariaLabel="Select business day"
+                  inputClassName="min-h-[44px] px-3 py-1.5 font-bold border border-cyan-400 rounded-xl bg-white outline-none focus:border-cyan-700"
+                />
+              </div>
 
               <button
                 type="button"
-                onClick={() => setSelectedDate(addDays(selectedDate, 1))}
+                onClick={() => setSelectedDate(adjustCalendarDate(selectedDate, 1, 'day'))}
                 aria-label="Next day"
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-xl cursor-pointer"
               >
@@ -588,7 +651,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setSelectedDate(addDays(selectedDate, -1))}
+              onClick={() => setSelectedDate(adjustCalendarDate(selectedDate, -1, 'day'))}
               title="Previous business day"
               aria-label="Previous day"
               className="p-2 border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-sm cursor-pointer"
@@ -596,21 +659,18 @@ export default function App() {
               <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => {
-                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
-                  setSelectedDate(e.target.value);
-                }
-              }}
-              aria-label="Select business day"
-              className="px-2.5 py-1.5 text-sm font-mono-num font-semibold border border-cyan-400 rounded-sm bg-white text-slate-900 outline-none focus:border-cyan-700"
-            />
+            <div className="w-[150px]">
+              <CalendarDateField
+                value={selectedDate}
+                onChange={setSelectedDate}
+                ariaLabel="Select business day"
+                inputClassName="px-2.5 py-1.5 text-sm font-semibold border border-cyan-400 rounded-sm bg-white outline-none focus:border-cyan-700"
+              />
+            </div>
 
             <button
               type="button"
-              onClick={() => setSelectedDate(addDays(selectedDate, 1))}
+              onClick={() => setSelectedDate(adjustCalendarDate(selectedDate, 1, 'day'))}
               title="Next business day"
               aria-label="Next day"
               className="p-2 border border-cyan-400 bg-white hover:bg-cyan-50 text-cyan-950 rounded-sm cursor-pointer"
@@ -915,6 +975,8 @@ export default function App() {
         }}
         onUpdateOperatorCommission={handleUpdateOperatorCommission}
         onAddOperator={handleAddOperator}
+        onUpdateSpecialCoachCommissions={handleUpdateSpecialCoachCommissions}
+        onDeleteOperator={handleDeleteOperator}
         onSaveRouteFares={handleSaveRouteFares}
       />
 

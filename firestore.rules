@@ -34,7 +34,7 @@ service cloud.firestore {
     // Validation Blueprints
     function isValidSettings(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'dateFormatMigrationVersion', 'updatedAt'])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
         && data.workspaceId == workspaceId
@@ -48,13 +48,14 @@ service cloud.firestore {
         && (!('operatorPlaces' in data) || data.operatorPlaces is map)
         && (!('routeFares' in data) || data.routeFares is map)
         && (!('coachCleanupVersion' in data) || data.coachCleanupVersion == 1)
+        && (!('dateFormatMigrationVersion' in data) || data.dateFormatMigrationVersion == 1)
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
     }
 
     function isValidOperator(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'updatedBy', 'name', 'coaches', 'defaultCommission', 'specialCoachCommissions', 'updatedAt'])
         && data.workspaceId is string
         && data.workspaceId.size() <= 64
         && data.workspaceId == workspaceId
@@ -66,7 +67,8 @@ service cloud.firestore {
         && data.coaches is list
         && data.coaches.size() == 0
         && data.defaultCommission is number
-        && data.defaultCommission >= 0 && data.defaultCommission <= 100000
+        && data.defaultCommission >= 0
+        && (!('specialCoachCommissions' in data) || data.specialCoachCommissions is list)
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -132,7 +134,7 @@ service cloud.firestore {
         && data.due is number
         && data.due >= -100000000 && data.due <= 100000000
         && data.commission is number
-        && data.commission >= 0 && data.commission <= 10000000
+        && data.commission >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
@@ -209,7 +211,7 @@ service cloud.firestore {
       allow update: if isValidWorkspace(workspaceId) && isValidId(settingId) && settingId == 'main'
         && isSignedIn() && isValidSettings(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'showMonthlySummary', 'places', 'operatorPlaces', 'routeFares', 'coachCleanupVersion', 'dateFormatMigrationVersion', 'updatedAt']);
       allow delete: if isValidWorkspace(workspaceId) && settingId == 'main' && isSignedIn();
     }
 
@@ -222,7 +224,7 @@ service cloud.firestore {
       allow update: if isValidWorkspace(workspaceId) && isValidId(operatorId)
         && isSignedIn() && isValidOperator(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'name', 'coaches', 'defaultCommission', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'name', 'coaches', 'defaultCommission', 'specialCoachCommissions', 'updatedAt']);
       allow delete: if isValidWorkspace(workspaceId) && isValidId(operatorId) && isSignedIn();
     }
 
@@ -243,9 +245,10 @@ service cloud.firestore {
       allow update: if isValidWorkspace(workspaceId) && isValidDateStr(businessDate)
         && isSignedIn() && isValidDailyMeta(incoming(), workspaceId, businessDate)
         && incoming().workspaceId == existing().workspaceId
-        && incoming().businessDate == existing().businessDate
-        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'openingCash', 'openingCashNote', 'updatedAt']);
-      allow delete: if false;
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'businessDate', 'openingCash', 'openingCashNote', 'updatedAt']);
+      allow delete: if isValidWorkspace(workspaceId) && isSignedIn()
+        && existing().workspaceId == workspaceId
+        && (!isValidDateStr(businessDate) || existing().businessDate != businessDate);
     }
 
     // Ticket Sales

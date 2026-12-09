@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { formatTaka, getMonthBounds } from '../lib/businessDay';
+import { calculateSaleCommission } from '../lib/commission';
 import { subscribeMonthlyData } from '../lib/firestoreService';
 import type { BusOperator, ExpenseEntry, TicketSale } from '../types/ledger';
 
@@ -56,7 +57,7 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
     row.totalTaka += Number(s.totalTaka) || 0;
     row.cashReceived += Number(s.cashReceived) || 0;
     row.due += Number(s.due) || 0;
-    row.commission += Number(s.commission) || 0;
+    row.commission += calculateSaleCommission(s, operators);
     opMap.set(key, row);
   }
 
@@ -64,7 +65,10 @@ export const MonthlySummary: React.FC<MonthlySummaryProps> = ({
   const totalSales = sales.reduce((s, r) => s + (Number(r.totalTaka) || 0), 0);
   const totalCash = sales.reduce((s, r) => s + (Number(r.cashReceived) || 0), 0);
   const totalDue = sales.reduce((s, r) => s + (Number(r.due) || 0), 0);
-  const totalCommission = sales.reduce((s, r) => s + (Number(r.commission) || 0), 0);
+  const totalCommission = sales.reduce(
+    (sum, sale) => sum + calculateSaleCommission(sale, operators),
+    0,
+  );
   const totalExpenses = expenses
     .filter((e) => e.entryType !== 'taken')
     .reduce((s, e) => s + (Number(e.amount) || 0), 0);

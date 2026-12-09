@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import type { BusOperator, RouteFare, RouteFares, UserSettings } from '../types/ledger';
+import type {
+  BusOperator,
+  RouteFare,
+  RouteFares,
+  SpecialCoachCommission,
+  UserSettings,
+} from '../types/ledger';
 
 const routeFaresEqual = (left: RouteFares, right: RouteFares): boolean => {
   const leftOperators = Object.keys(left).sort();
@@ -25,6 +31,11 @@ interface SettingsModalProps {
   onToggleMonthlySummary: (enabled: boolean) => Promise<void>;
   onUpdateOperatorCommission: (op: BusOperator, rate: number) => Promise<void>;
   onAddOperator: (name: string, defaultCommission: number) => Promise<void>;
+  onUpdateSpecialCoachCommissions: (
+    op: BusOperator,
+    commissions: SpecialCoachCommission[],
+  ) => Promise<void>;
+  onDeleteOperator: (op: BusOperator) => Promise<void>;
   onSaveRouteFares: (routeFares: RouteFares) => Promise<void>;
 }
 
@@ -36,10 +47,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleMonthlySummary,
   onUpdateOperatorCommission,
   onAddOperator,
+  onUpdateSpecialCoachCommissions,
+  onDeleteOperator,
   onSaveRouteFares,
 }) => {
   const [newOpName, setNewOpName] = useState('');
   const [newOpRate, setNewOpRate] = useState('50');
+  const [specialCoachInputs, setSpecialCoachInputs] = useState<
+    Record<string, { coach: string; rate: string }>
+  >({});
+  const [specialCoachErrors, setSpecialCoachErrors] = useState<Record<string, string>>({});
+  const [deleteOperatorId, setDeleteOperatorId] = useState<string | null>(null);
+  const [deleteOperatorError, setDeleteOperatorError] = useState('');
   const [routeOperator, setRouteOperator] = useState(operators[0]?.name ?? '');
   const [routeCoach, setRouteCoach] = useState('');
   const [newRouteCoach, setNewRouteCoach] = useState('');
@@ -134,6 +153,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setRouteCoach(Object.keys(remaining)[0] ?? '');
   };
 
+  const addSpecialCoach = async (op: BusOperator) => {
+    const form = specialCoachInputs[op.id] ?? { coach: '', rate: '' };
+    const coach = form.coach.trim();
+    if (!coach || !form.rate.trim()) {
+      setSpecialCoachErrors((current) => ({ ...current, [op.id]: 'Enter both a coach name and a special rate.' }));
+      return;
+    }
+    const rate = Number(form.rate);
+    if (!Number.isFinite(rate) || rate < 0) {
+      setSpecialCoachErrors((current) => ({ ...current, [op.id]: 'Enter a valid rate of zero or more.' }));
+      return;
+    }
+    const current = op.specialCoachCommissions ?? [];
+    if (current.some((item) => item.coach.trim().toLowerCase() === coach.toLowerCase())) {
+      setSpecialCoachErrors((errors) => ({ ...errors, [op.id]: 'This coach already has a special rate for this operator.' }));
+      return;
+    }
+    try {
+      await onUpdateSpecialCoachCommissions(op, [...current, { coach, rate }]);
+      setSpecialCoachInputs((forms) => ({ ...forms, [op.id]: { coach: '', rate: '' } }));
+      setSpecialCoachErrors((errors) => ({ ...errors, [op.id]: '' }));
+    } catch (error) {
+      setSpecialCoachErrors((errors) => ({
+        ...errors,
+        [op.id]: error instanceof Error ? error.message : 'Could not save this special coach rate.',
+      }));
+    }
+  };
+
+  const deleteSpecialCoach = async (op: BusOperator, coach: string) => {
+    try {
+      await onUpdateSpecialCoachCommissions(
+        op,
+        (op.specialCoachCommissions ?? []).filter((item) => item.coach !== coach),
+      );
+      setSpecialCoachErrors((errors) => ({ ...errors, [op.id]: '' }));
+    } catch (error) {
+      setSpecialCoachErrors((errors) => ({
+        ...errors,
+        [op.id]: error instanceof Error ? error.message : 'Could not remove this special coach rate.',
+      }));
+    }
+  };
+
+  const confirmDeleteOperator = async (op: BusOperator) => {
+    try {
+      await onDeleteOperator(op);
+      setDeleteOperatorId(null);
+      setDeleteOperatorError('');
+    } catch (error) {
+      setDeleteOperatorError(error instanceof Error ? error.message : 'Could not delete this operator.');
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -177,27 +250,151 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Commission Rates (Per Ticket Sold)
             </div>
             <div className="divide-y divide-slate-200 bg-white">
-              {operators.map((op) => (
-                <div key={op.id} className="p-3 flex items-center justify-between gap-3">
-                  <div className="font-bold text-slate-950">{op.name}</div>
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
-                    Default rate (৳/ticket)
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      defaultValue={op.defaultCommission}
-                      onBlur={(e) => {
-                        const value = Math.max(0, Number(e.target.value) || 0);
-                        if (value !== op.defaultCommission) {
-                          void onUpdateOperatorCommission(op, value);
-                        }
-                      }}
-                      className="w-28 min-h-[44px] px-3 py-1.5 text-base font-bold text-right font-mono-num border border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
-                    />
-                  </label>
-                </div>
-              ))}
+              {operators.map((op) => {
+                const specialInput = specialCoachInputs[op.id] ?? { coach: '', rate: '' };
+                return (
+                  <div key={op.id} className="border-b border-slate-200 last:border-b-0">
+                    <div className="p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="font-bold text-slate-950 break-words">{op.name}</div>
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2 text-xs text-slate-600">
+                          Default rate (৳/ticket)
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            step="any"
+                            defaultValue={op.defaultCommission}
+                            onBlur={(e) => {
+                              const value = Math.max(0, Number(e.target.value) || 0);
+                              if (value !== op.defaultCommission) {
+                                void onUpdateOperatorCommission(op, value);
+                              }
+                            }}
+                            className="w-24 min-h-[44px] px-2.5 py-1.5 text-base font-bold text-right font-mono-num border border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${op.name}`}
+                          title={`Delete ${op.name}`}
+                          onClick={() => {
+                            setDeleteOperatorId(op.id);
+                            setDeleteOperatorError('');
+                          }}
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {deleteOperatorId === op.id && (
+                      <div className="mx-3 mb-3 p-3 border border-red-200 rounded-lg bg-red-50 space-y-2">
+                        <p className="text-sm font-medium text-red-900">
+                          Are you sure you want to delete {op.name}?
+                        </p>
+                        {deleteOperatorError && (
+                          <p role="alert" className="text-xs text-red-800">{deleteOperatorError}</p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteOperatorId(null);
+                              setDeleteOperatorError('');
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 border border-slate-300 bg-white text-slate-700 rounded-lg"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void confirmDeleteOperator(op)}
+                            className="min-h-[40px] px-3 py-1.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <details className="px-3 pb-3">
+                      <summary className="cursor-pointer select-none py-2 text-sm font-semibold text-slate-700">
+                        Special Coach Commission
+                      </summary>
+                      <div className="mt-1 space-y-3">
+                        {(op.specialCoachCommissions ?? []).length > 0 && (
+                          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+                            {(op.specialCoachCommissions ?? []).map((special) => (
+                              <div
+                                key={special.coach}
+                                className="flex flex-wrap items-center gap-2 px-3 py-2"
+                              >
+                                <span className="min-w-0 flex-1 break-words text-slate-800">
+                                  {special.coach}
+                                </span>
+                                <span className="shrink-0 font-mono-num font-semibold text-slate-900">
+                                  ৳{special.rate}/ticket
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Delete special rate for ${special.coach}`}
+                                  onClick={() => void deleteSpecialCoach(op, special.coach)}
+                                  className="min-w-[36px] min-h-[36px] flex items-center justify-center text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label className="flex-1 min-w-[150px] space-y-1">
+                            <span className="block text-xs font-medium text-slate-600">Coach number/name</span>
+                            <input
+                              type="text"
+                              value={specialInput.coach}
+                              onChange={(e) => setSpecialCoachInputs((forms) => ({
+                                ...forms,
+                                [op.id]: { ...specialInput, coach: e.target.value },
+                              }))}
+                              className="w-full min-h-[44px] px-3 py-2 text-base border border-slate-300 rounded-xl bg-white outline-none focus:border-emerald-600"
+                            />
+                          </label>
+                          <label className="w-32 space-y-1">
+                            <span className="block text-xs font-medium text-slate-600">Special rate</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              value={specialInput.rate}
+                              onChange={(e) => setSpecialCoachInputs((forms) => ({
+                                ...forms,
+                                [op.id]: { ...specialInput, rate: e.target.value },
+                              }))}
+                              className="w-full min-h-[44px] px-3 py-2 text-base font-mono-num border border-slate-300 rounded-xl bg-white outline-none focus:border-emerald-600"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => void addSpecialCoach(op)}
+                            className="min-h-[44px] px-3 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-xl hover:bg-emerald-800 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" /> Add Special Coach
+                          </button>
+                        </div>
+                        {specialCoachErrors[op.id] && (
+                          <p role="alert" className="text-xs font-medium text-red-700">
+                            {specialCoachErrors[op.id]}
+                          </p>
+                        )}
+                      </div>
+                    </details>
+                  </div>
+                );
+              })}
             </div>
             <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center gap-2">
               <input

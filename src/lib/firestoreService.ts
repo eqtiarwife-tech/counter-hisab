@@ -4,6 +4,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  type DocumentReference,
   getDoc,
   getDocs,
   limit,
@@ -26,10 +27,27 @@ import {
   type UserSettings,
   type RouteFare,
   type RouteFares,
+  type SpecialCoachCommission,
 } from '../types/ledger';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { parseDmyToYyyyMmDd } from './businessDay';
 
 const WORKSPACE_ID = 'main';
+const DATE_MIGRATION_VERSION = 1;
+
+export interface DateMigrationCounts {
+  sales: number;
+  expenses: number;
+  bikash: number;
+  openingCash: number;
+  skipped: number;
+  error?: string;
+}
+
+interface DateMigrationUpdate {
+  ref: DocumentReference;
+  fields: Record<string, unknown>;
+}
 
 export function makeSafeId(prefix: string, raw: string): string {
   const cleaned = raw
@@ -49,6 +67,146 @@ function clampNum(val: number, min: number, max: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return min;
   return Math.min(max, Math.max(min, n));
+}
+
+function nonNegativeNumber(val: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+}
+
+function parseSpecialCoachCommissions(value: unknown): SpecialCoachCommission[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): SpecialCoachCommission[] => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return [];
+    const item = entry as { coach?: unknown; rate?: unknown };
+    if (
+      typeof item.coach !== 'string' ||
+      !item.coach.trim() ||
+      typeof item.rate !== 'number' ||
+      !Number.isFinite(item.rate) ||
+      item.rate < 0
+    ) return [];
+    return [{ coach: item.coach.trim(), rate: item.rate }];
+  });
+}
+
+function normalizeStoredDate(value: unknown): string | null {
+  return typeof value === 'string' ? parseDmyToYyyyMmDd(value) : null;
+}
+
+async function commitDateMigrationUpdates(
+  updates: DateMigrationUpdate[],
+  uid: string,
+  onCommitted?: (count: number) => void,
+): Promise<void> {
+  for (let offset = 0; offset < updates.length; offset += 450) {
+    const batch = writeBatch(db);
+    const batchUpdates = updates.slice(offset, offset + 450);
+    batchUpdates.forEach(({ ref, fields }) => {
+      batch.update(ref, {
+        ...fields,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    onCommitted?.(batchUpdates.length);
+  }
+}
+
+async function migrateLegacyDates(
+  uid: string,
+  counts: DateMigrationCounts,
+): Promise<DateMigrationCounts> {
+  const salesPath = `workspaces/${WORKSPACE_ID}/sales`;
+  const salesSnapshot = await getDocs(
+    query(collection(db, salesPath), where('workspaceId', '==', WORKSPACE_ID)),
+  );
+  const saleUpdates: DateMigrationUpdate[] = [];
+  for (const saleDoc of salesSnapshot.docs) {
+    const data = saleDoc.data();
+    const businessDate = normalizeStoredDate(data.businessDate);
+    const travelDate = normalizeStoredDate(data.travelDate);
+    if (!businessDate || !travelDate) {
+      if (data.businessDate || data.travelDate) counts.skipped += 1;
+      continue;
+    }
+    const fields: Record<string, unknown> = {};
+    if (businessDate !== data.businessDate) fields.businessDate = businessDate;
+    if (travelDate !== data.travelDate) fields.travelDate = travelDate;
+    if (Object.keys(fields).length) saleUpdates.push({ ref: saleDoc.ref, fields });
+  }
+  await commitDateMigrationUpdates(saleUpdates, uid, (count) => {
+    counts.sales += count;
+  });
+
+  for (const collectionName of ['expenses', 'bikash'] as const) {
+    const path = `workspaces/${WORKSPACE_ID}/${collectionName}`;
+    const snapshot = await getDocs(
+      query(collection(db, path), where('workspaceId', '==', WORKSPACE_ID)),
+    );
+    const updates: DateMigrationUpdate[] = [];
+    for (const entryDoc of snapshot.docs) {
+      const data = entryDoc.data();
+      const businessDate = normalizeStoredDate(data.businessDate);
+      if (!businessDate && data.businessDate) {
+        counts.skipped += 1;
+        continue;
+      }
+      if (businessDate && businessDate !== data.businessDate) {
+        updates.push({ ref: entryDoc.ref, fields: { businessDate } });
+      }
+    }
+    await commitDateMigrationUpdates(updates, uid, (count) => {
+      counts[collectionName] += count;
+    });
+  }
+
+  const dailyMetaPath = `workspaces/${WORKSPACE_ID}/dailyMeta`;
+  const metaSnapshot = await getDocs(
+    query(collection(db, dailyMetaPath), where('workspaceId', '==', WORKSPACE_ID)),
+  );
+  for (const metaDoc of metaSnapshot.docs) {
+    const data = metaDoc.data();
+    const businessDate = normalizeStoredDate(data.businessDate) ?? normalizeStoredDate(metaDoc.id);
+    if (!businessDate) {
+      counts.skipped += 1;
+      continue;
+    }
+    const targetRef = doc(db, dailyMetaPath, businessDate);
+    if (targetRef.path === metaDoc.ref.path) {
+      if (data.businessDate !== businessDate) {
+        await updateDoc(metaDoc.ref, {
+          businessDate,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        counts.openingCash += 1;
+      }
+      continue;
+    }
+
+    const targetSnapshot = await getDoc(targetRef);
+    const targetData = targetSnapshot.exists() ? targetSnapshot.data() : {};
+    const sourceMillis = (data.updatedAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    const targetMillis = (targetData.updatedAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    const merged = sourceMillis >= targetMillis
+      ? { ...targetData, ...data }
+      : { ...data, ...targetData };
+    const batch = writeBatch(db);
+    batch.set(targetRef, {
+      ...merged,
+      workspaceId: WORKSPACE_ID,
+      businessDate,
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.delete(metaDoc.ref);
+    await batch.commit();
+    counts.openingCash += 1;
+  }
+
+  return counts;
 }
 
 function parseRouteFares(value: unknown): RouteFares {
@@ -76,7 +234,9 @@ function parseRouteFares(value: unknown): RouteFares {
   return parsed;
 }
 
-export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
+export async function ensureWorkspaceDefaults(
+  uid: string,
+): Promise<DateMigrationCounts | null> {
   const settingsPath = `workspaces/${WORKSPACE_ID}/settings/main`;
   const settingsRef = doc(db, settingsPath);
   let settingsData: Record<string, unknown> | null = null;
@@ -166,6 +326,50 @@ export async function ensureWorkspaceDefaults(uid: string): Promise<void> {
       });
     });
   }
+
+  if (
+    settingsData &&
+    !(Number(settingsData.dateFormatMigrationVersion) >= DATE_MIGRATION_VERSION)
+  ) {
+    let counts: DateMigrationCounts = {
+      sales: 0,
+      expenses: 0,
+      bikash: 0,
+      openingCash: 0,
+      skipped: 0,
+    };
+    try {
+      counts = await migrateLegacyDates(uid, counts);
+    } catch (error) {
+      return {
+        ...counts,
+        error: error instanceof Error ? error.message : 'Legacy date conversion failed.',
+      };
+    }
+
+    try {
+      const markedComplete = await runTransaction(db, async (transaction) => {
+        const currentSettings = await transaction.get(settingsRef);
+        if (
+          !currentSettings.exists() ||
+          Number(currentSettings.data().dateFormatMigrationVersion) >= DATE_MIGRATION_VERSION
+        ) return false;
+        transaction.update(settingsRef, {
+          updatedBy: uid,
+          dateFormatMigrationVersion: DATE_MIGRATION_VERSION,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      });
+      if (markedComplete) return counts;
+    } catch (error) {
+      return {
+        ...counts,
+        error: error instanceof Error ? error.message : 'Could not save date migration status.',
+      };
+    }
+  }
+  return null;
 }
 
 export function subscribeUserSettings(
@@ -227,6 +431,7 @@ export function subscribeOperators(
             ? data.coaches.filter((c): c is string => typeof c === 'string')
             : [],
           defaultCommission: Number(data.defaultCommission) || 0,
+          specialCoachCommissions: parseSpecialCoachCommissions(data.specialCoachCommissions),
         };
       });
       const order = new Map([
@@ -511,7 +716,7 @@ export async function addSaleRow(
         : {}),
       cashReceived: clampNum(sale.cashReceived, 0, 100_000_000),
       due: clampNum(sale.due, -100_000_000, 100_000_000),
-      commission: clampNum(sale.commission, 0, 10_000_000),
+      commission: nonNegativeNumber(sale.commission),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -548,7 +753,7 @@ export async function updateSaleRow(
   }
   if (patch.cashReceived !== undefined) clean.cashReceived = clampNum(patch.cashReceived, 0, 100_000_000);
   if (patch.due !== undefined) clean.due = clampNum(patch.due, -100_000_000, 100_000_000);
-  if (patch.commission !== undefined) clean.commission = clampNum(patch.commission, 0, 10_000_000);
+  if (patch.commission !== undefined) clean.commission = nonNegativeNumber(patch.commission);
 
   try {
     await updateDoc(doc(db, path), clean);
@@ -743,22 +948,41 @@ export async function saveRouteFares(uid: string, routeFares: RouteFares): Promi
 export async function addOrUpdateOperator(
   uid: string,
   operatorId: string | null,
-  data: { name: string; defaultCommission: number },
+  data: {
+    name: string;
+    defaultCommission: number;
+    specialCoachCommissions?: SpecialCoachCommission[];
+  },
 ): Promise<void> {
   const id = operatorId || makeSafeId('op', data.name);
   const path = `workspaces/${WORKSPACE_ID}/operators/${id}`;
+  const payload: Record<string, unknown> = {
+    workspaceId: WORKSPACE_ID,
+    updatedBy: uid,
+    name: clampStr(data.name, 80) || 'Operator',
+    defaultCommission: nonNegativeNumber(data.defaultCommission),
+    updatedAt: serverTimestamp(),
+  };
+  if (!operatorId) payload.coaches = [];
+  if (data.specialCoachCommissions !== undefined) {
+    payload.specialCoachCommissions = parseSpecialCoachCommissions(data.specialCoachCommissions);
+  } else if (!operatorId) {
+    payload.specialCoachCommissions = [];
+  }
 
   try {
-    await setDoc(doc(db, path), {
-      workspaceId: WORKSPACE_ID,
-      updatedBy: uid,
-      name: clampStr(data.name, 80) || 'Operator',
-      coaches: [],
-      defaultCommission: clampNum(data.defaultCommission, 0, 100000),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, path), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteOperator(operatorId: string): Promise<void> {
+  const path = `workspaces/${WORKSPACE_ID}/operators/${operatorId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

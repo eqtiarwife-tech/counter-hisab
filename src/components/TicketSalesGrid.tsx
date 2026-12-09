@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { calculateRowCommission } from '../lib/commission';
-import { formatEntryTimeDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import { calculateRowCommission, calculateSaleCommission } from '../lib/commission';
+import { formatEntryDateDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
 import { SUPPORTED_OPERATORS, type TicketScanValues } from '../lib/ticketScan';
 import {
   type BusOperator,
@@ -265,7 +265,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         totalTaka,
         cashReceived,
         due: calculateDue(totalTaka, cashReceived, snapshot.cashReceived.trim() !== ''),
-        commission: calculateRowCommission(tickets, snapshot.operator, operators),
+        commission: calculateRowCommission(tickets, snapshot.operator, operators, snapshot.coachNumber),
         farePerTicket: snapshot.farePerTicket === ''
           ? null
           : Math.max(0, Number(snapshot.farePerTicket) || 0),
@@ -538,11 +538,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       return;
     }
 
-    patch.commission = calculateRowCommission(
-      nextTickets,
-      nextOperator,
-      operators,
-    );
+    patch.commission = calculateSaleCommission({
+      tickets: nextTickets,
+      operator: nextOperator,
+      coachNumber: nextCoach,
+      commission: row.commission,
+    }, operators);
 
     try {
       await queueExistingRowSave(row.id, patch);
@@ -605,11 +606,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       }
 
       if (Object.keys(patch).length > 0) {
-        patch.commission = calculateRowCommission(
-          nextTickets,
-          nextOperator,
-          operators,
-        );
+        patch.commission = calculateSaleCommission({
+          tickets: nextTickets,
+          operator: nextOperator,
+          coachNumber: nextCoach,
+          commission: row.commission,
+        }, operators);
         await queueExistingRowSave(row.id, patch);
       }
     }
@@ -624,6 +626,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     draftTickets,
     draft.operator,
     operators,
+    draft.coachNumber,
   );
 
   return (
@@ -730,7 +733,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               <label className="block text-xs font-bold text-blue-950 mb-1">
                 Travel Date (DD/MM/YYYY)
               </label>
-              <div className="h-12 border border-blue-300 rounded-xl bg-blue-50/40 overflow-hidden">
+              <div className="min-h-[54px] border border-blue-300 rounded-xl bg-blue-50/40">
                 <ExcelDateCell
                   mobileLarge
                   value={draft.travelDate}
@@ -893,11 +896,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           const rowTo = getRowFieldVal(row, 'toPlace');
           const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
           const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
-          const liveCommission = calculateRowCommission(
-            liveTickets,
-            rowOp,
-            operators,
-          );
+          const liveCommission = calculateSaleCommission({
+            tickets: liveTickets,
+            operator: rowOp,
+            coachNumber: rowCoach,
+            commission: row.commission,
+          }, operators);
 
           return (
             <div
@@ -910,7 +914,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     #{idx + 1}
                   </span>
                   <span className="text-sm font-medium font-mono-num text-slate-700">
-                    {formatEntryTimeDisplay(row.entryDate)}
+                    {formatEntryDateDisplay(row.businessDate, row.entryDate)}
                   </span>
                 </div>
                 <button
@@ -999,7 +1003,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Travel Date</label>
-                <div className="h-12 border border-blue-200 rounded-xl bg-blue-50/30 overflow-hidden">
+                <div className="min-h-[54px] border border-blue-200 rounded-xl bg-blue-50/30">
                   <ExcelDateCell
                     mobileLarge
                     value={getRowFieldVal(row, 'travelDate')}
@@ -1134,7 +1138,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           <thead>
             <tr className="bg-blue-200 border-b border-blue-400 text-[13px] font-semibold text-blue-950">
               <th className="w-10 px-2 py-2 text-center border-r border-blue-300">#</th>
-              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Date of entry</th>
+              <th className="w-44 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Date of entry</th>
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Operator</th>
               <th className="w-40 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Passenger name</th>
               <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Phone number</th>
@@ -1156,11 +1160,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               );
               const liveTickets = Number(getRowFieldVal(row, 'tickets')) || 0;
               const liveDueNum = Number(getRowFieldVal(row, 'due')) || 0;
-              const liveCommission = calculateRowCommission(
-                liveTickets,
-                getRowFieldVal(row, 'operator'),
-                operators,
-              );
+              const liveCommission = calculateSaleCommission({
+                tickets: liveTickets,
+                operator: getRowFieldVal(row, 'operator'),
+                coachNumber: getRowFieldVal(row, 'coachNumber'),
+                commission: row.commission,
+              }, operators);
 
               return (
                 <tr
@@ -1172,7 +1177,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   </td>
 
                   <td className="px-2.5 py-1 text-[13px] text-slate-900 border-r border-blue-200 whitespace-nowrap font-mono-num">
-                    {formatEntryTimeDisplay(row.entryDate)}
+                    {formatEntryDateDisplay(row.businessDate, row.entryDate)}
                   </td>
 
                   <td className="p-0 border-r border-slate-200 h-10">

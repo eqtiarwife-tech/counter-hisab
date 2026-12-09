@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Line, Worker } from 'tesseract.js';
 import { Camera, ImagePlus, X } from 'lucide-react';
+import { CalendarDateField } from './CalendarDateField';
 import type { RouteFares } from '../types/ledger';
 import {
   evaluateTicketFrame,
@@ -875,12 +876,11 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
               {renderField('coachNumber', 'Coach number', { required: true, doubtful: form.doubtfulFields.includes('coachNumber') })}
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">Travel date</span>
-                <input
-                  type="date"
+                <CalendarDateField
                   value={form.travelDate}
-                  onChange={(event) => updateForm('travelDate', event.target.value)}
-                  aria-invalid={dateMissing}
-                  className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
+                  onChange={(value) => updateForm('travelDate', value)}
+                  ariaInvalid={dateMissing}
+                  inputClassName={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
                     dateMissing
                       ? 'border-red-500'
                       : form.doubtfulFields.includes('travelDate')
