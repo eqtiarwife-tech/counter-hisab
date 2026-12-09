@@ -20,6 +20,8 @@ export interface TicketScanValues {
   operator: string;
   operatorWarning: string;
   fareWarning: string;
+  fareMatchesSeatTotal: boolean;
+  doubtfulFields: string[];
   coachNumber: string;
   passengerName: string;
   phoneNumber: string;
@@ -38,6 +40,52 @@ export interface TicketAmountReadings {
   seatFare?: string[];
   due?: string[];
   paid?: string[];
+}
+
+export interface TicketFrameDecision {
+  complete: boolean;
+  signature: string;
+  consecutiveFrames: number;
+  accepted: boolean;
+}
+
+export function evaluateTicketFrame(
+  values: TicketScanValues,
+  previousSignature: string,
+  previousCount: number,
+): TicketFrameDecision {
+  const complete = Boolean(
+    values.coachNumber &&
+    values.totalTaka &&
+    values.travelDate &&
+    values.toPlace &&
+    Number(values.tickets) > 0,
+  );
+  if (!complete) {
+    return { complete: false, signature: '', consecutiveFrames: 0, accepted: false };
+  }
+
+  const signature = JSON.stringify([
+    values.operator,
+    values.passengerName,
+    values.phoneNumber,
+    values.coachNumber,
+    values.travelDate,
+    values.toPlace,
+    values.tickets,
+    values.totalTaka,
+    values.cashReceived,
+    values.due,
+    values.paymentMode,
+    values.fareWarning,
+  ]);
+  const consecutiveFrames = signature === previousSignature ? previousCount + 1 : 1;
+  return {
+    complete: true,
+    signature,
+    consecutiveFrames,
+    accepted: values.fareMatchesSeatTotal || consecutiveFrames >= 2,
+  };
 }
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -274,6 +322,9 @@ export function extractTicketValues(
     ? seatFare * ticketsCount
     : undefined;
   const total = totalFare ?? calculatedTotal;
+  const fareMatchesSeatTotal = total !== undefined &&
+    calculatedTotal !== undefined &&
+    total === calculatedTotal;
   const fareWarning = totalFare !== undefined &&
     calculatedTotal !== undefined &&
     totalFare !== calculatedTotal
@@ -316,6 +367,8 @@ export function extractTicketValues(
     operator,
     operatorWarning,
     fareWarning,
+    fareMatchesSeatTotal,
+    doubtfulFields: [],
     coachNumber,
     passengerName: cleanPassengerName(mostFrequent(
       extractLabelValues(text, TICKET_FIELD_LABELS.passengerName),

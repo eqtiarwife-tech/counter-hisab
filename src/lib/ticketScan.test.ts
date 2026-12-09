@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractTicketValues } from './ticketScan';
+import { evaluateTicketFrame, extractTicketValues } from './ticketScan';
 
 test('votes across repeated stubs, ignores issue date, and matches operator from saved coach', () => {
   const stub = [
@@ -210,5 +210,41 @@ test('recognizes the saved coach owner for each supported operator', () => {
     assert.equal(result.toPlace, 'Dhaka');
     assert.equal(result.tickets, '2');
     assert.equal(result.totalTaka, '1300');
+  });
+});
+
+test('requires two matching complete frames unless fare arithmetic confirms the amount', () => {
+  const firstFrame = extractTicketValues(
+    'Coach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900',
+    {},
+    { totalFare: ['900'], seatFare: [] },
+  );
+  const first = evaluateTicketFrame(firstFrame, '', 0);
+
+  assert.equal(first.complete, true);
+  assert.equal(first.accepted, false);
+  assert.equal(first.consecutiveFrames, 1);
+  assert.equal(evaluateTicketFrame(firstFrame, first.signature, first.consecutiveFrames).accepted, true);
+
+  const arithmeticFrame = extractTicketValues(
+    'Coach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900\nSeat Fare: 900',
+    {},
+    { totalFare: ['900'], seatFare: ['900'] },
+  );
+  assert.equal(evaluateTicketFrame(arithmeticFrame, '', 0).accepted, true);
+});
+
+test('incomplete frames cannot be accepted', () => {
+  const incomplete = extractTicketValues(
+    'Coach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTotal Fare: 900',
+    {},
+    { totalFare: ['900'], seatFare: [] },
+  );
+
+  assert.deepEqual(evaluateTicketFrame(incomplete, '', 0), {
+    complete: false,
+    signature: '',
+    consecutiveFrames: 0,
+    accepted: false,
   });
 });

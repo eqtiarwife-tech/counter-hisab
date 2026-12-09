@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Line, Worker } from 'tesseract.js';
-import { Camera, ImagePlus, ScanLine, X } from 'lucide-react';
+import { Camera, ImagePlus, X } from 'lucide-react';
 import type { RouteFares } from '../types/ledger';
 import {
+  evaluateTicketFrame,
   extractTicketValues,
   SUPPORTED_OPERATORS,
   TICKET_FIELD_LABELS,
@@ -25,7 +26,7 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
   const cropY = height * 0.06;
   const cropWidth = width - cropX * 2;
   const cropHeight = height - cropY * 2;
-  const scale = Math.min(1100 / cropWidth, 1800 / cropHeight);
+  const scale = Math.min(1100 / cropWidth, 2500 / cropHeight);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(cropWidth * scale));
   canvas.height = Math.max(1, Math.round(cropHeight * scale));
@@ -64,6 +65,11 @@ interface AmountLabelMatch {
 interface AmountCrop {
   field: AmountField;
   canvas: HTMLCanvasElement;
+}
+
+interface AmountRecognition {
+  readings: Required<TicketAmountReadings>;
+  doubtfulFields: string[];
 }
 
 const normalizeOcrWord = (word: string): string => word.replace(/[^A-Za-z]/g, '').toLowerCase();
@@ -105,6 +111,56 @@ const hasAnyTicketLabel = (line: Line): boolean => {
       (word, offset) => words[start + offset] === word,
     ));
   });
+};
+
+const FIELD_QUALITY_LABELS: Array<{ fields: string[]; labels: readonly string[] }> = [
+  { fields: ['passengerName'], labels: TICKET_FIELD_LABELS.passengerName },
+  { fields: ['phoneNumber'], labels: TICKET_FIELD_LABELS.phoneNumber },
+  { fields: ['coachNumber', 'operator'], labels: TICKET_FIELD_LABELS.coachNumber },
+  { fields: ['travelDate'], labels: TICKET_FIELD_LABELS.travelDate },
+  { fields: ['toPlace'], labels: TICKET_FIELD_LABELS.toPlace },
+  { fields: ['tickets'], labels: TICKET_FIELD_LABELS.seats },
+  { fields: ['totalTaka'], labels: [...TICKET_FIELD_LABELS.totalFare, ...TICKET_FIELD_LABELS.seatFare] },
+  { fields: ['cashReceived', 'due'], labels: [...TICKET_FIELD_LABELS.due, ...TICKET_FIELD_LABELS.paid] },
+];
+
+const lineMatchesLabel = (line: Line, label: string): boolean => {
+  const words = line.words.map((word) => normalizeOcrWord(word.text));
+  const labelWords = label.split(/\s+/).map(normalizeOcrWord);
+  return words.some((_, start) => labelWords.every(
+    (word, offset) => words[start + offset] === word,
+  ));
+};
+
+const getDoubtfulFields = (lines: Line[]): string[] => {
+  const confidenceByField = new Map<string, number[]>();
+  lines.forEach((line, index) => {
+    FIELD_QUALITY_LABELS.forEach(({ fields, labels }) => {
+      const matchedLabel = labels.find((label) => lineMatchesLabel(line, label));
+      if (!matchedLabel) return;
+      if (
+        fields.includes('travelDate') &&
+        /\b(?:issued\s+on|issue\s+date)\b/i.test(line.text)
+      ) return;
+
+      let confidence = line.confidence;
+      const lineWords = line.words.map((word) => normalizeOcrWord(word.text)).filter(Boolean);
+      const labelWords = matchedLabel.split(/\s+/).map(normalizeOcrWord);
+      if (
+        lineWords.length === labelWords.length &&
+        labelWords.every((word, wordIndex) => lineWords[wordIndex] === word) &&
+        lines[index + 1]
+      ) {
+        confidence = Math.min(confidence, lines[index + 1].confidence);
+      }
+      fields.forEach((field) => {
+        confidenceByField.set(field, [...(confidenceByField.get(field) ?? []), confidence]);
+      });
+    });
+  });
+  return [...confidenceByField.entries()]
+    .filter(([, confidences]) => Math.max(...confidences) < 60)
+    .map(([field]) => field);
 };
 
 const cropAndEnlarge = (
@@ -182,7 +238,7 @@ const readAmountFields = async (
   worker: Worker,
   source: HTMLCanvasElement,
   lines: Line[],
-): Promise<TicketAmountReadings> => {
+): Promise<AmountRecognition> => {
   const crops = makeAmountCrops(source, lines);
   const readings: Required<TicketAmountReadings> = {
     totalFare: [],
@@ -190,7 +246,7 @@ const readAmountFields = async (
     due: [],
     paid: [],
   };
-  if (!crops.length) return readings;
+  if (!crops.length) return { readings, doubtfulFields: [] };
 
   const gap = 24;
   const width = Math.max(...crops.map(({ canvas }) => canvas.width));
@@ -204,6 +260,7 @@ const readAmountFields = async (
   context.fillRect(0, 0, width, height);
 
   const bands: Array<{ field: AmountField; top: number; bottom: number }> = [];
+  const confidenceByField = new Map<AmountField, number[]>();
   let top = gap;
   crops.forEach(({ field, canvas }) => {
     context.drawImage(canvas, 0, top);
@@ -218,12 +275,25 @@ const readAmountFields = async (
     lines.forEach((line) => {
       const center = (line.bbox.y0 + line.bbox.y1) / 2;
       const band = bands.find(({ top: bandTop, bottom }) => center >= bandTop && center <= bottom);
-      if (band) readings[band.field].push(line.text);
+      if (band) {
+        readings[band.field].push(line.text);
+        confidenceByField.set(band.field, [
+          ...(confidenceByField.get(band.field) ?? []),
+          line.confidence,
+        ]);
+      }
     });
   } finally {
     await worker.setParameters({ tessedit_char_whitelist: '' });
   }
-  return readings;
+  const doubtfulFields = [...confidenceByField.entries()]
+    .filter(([, confidences]) => Math.max(...confidences) < 60)
+    .flatMap(([field]) => {
+      if (field === 'totalFare' || field === 'seatFare') return ['totalTaka'];
+      if (field === 'due' || field === 'paid') return ['cashReceived', 'due'];
+      return [];
+    });
+  return { readings, doubtfulFields: [...new Set(doubtfulFields)] };
 };
 
 const playScanSound = async (audio: AudioContext, success: boolean): Promise<void> => {
@@ -264,11 +334,15 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const englishWorkerRef = useRef<Worker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const completionTimerRef = useRef<number | null>(null);
   const [cameraError, setCameraError] = useState('');
   const [scanError, setScanError] = useState('');
   const [reading, setReading] = useState(false);
   const [workerReady, setWorkerReady] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [workerError, setWorkerError] = useState('');
+  const [scanStatus, setScanStatus] = useState<'scanning' | 'candidate' | 'complete'>('scanning');
+  const [autoMessage, setAutoMessage] = useState('');
   const [form, setForm] = useState<TicketScanValues | null>(null);
   const [dueFromTicket, setDueFromTicket] = useState(false);
 
@@ -284,8 +358,15 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     setCameraError('');
     setScanError('');
     setWorkerReady(false);
+    setCameraReady(false);
     setWorkerError('');
+    setScanStatus('scanning');
+    setAutoMessage('');
     setForm(null);
+    if (typeof window.AudioContext === 'function') {
+      audioContextRef.current = new AudioContext();
+      void audioContextRef.current.resume().catch((error: unknown) => console.error('Could not enable scan audio:', error));
+    }
 
     const loadOcrWorker = async () => {
       try {
@@ -322,6 +403,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
+        setCameraReady(true);
       } catch (error) {
         if (!active) return;
         stopCamera();
@@ -338,25 +420,18 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       const audio = audioContextRef.current;
       englishWorkerRef.current = null;
       audioContextRef.current = null;
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
       if (english) void english.terminate().catch((error: unknown) => console.error('Could not stop English OCR worker:', error));
       if (audio) void audio.close().catch((error: unknown) => console.error('Could not stop scan audio:', error));
     };
   }, [open, stopCamera]);
 
-  const primeAudio = () => {
-    if (typeof window.AudioContext !== 'function') return;
-    if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
-      audioContextRef.current = new AudioContext();
-    }
-    void audioContextRef.current.resume().catch((error: unknown) => console.error('Could not enable scan audio:', error));
-  };
-
-  const recognizeTicket = async (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement) => {
-    if (reading) return;
-    setReading(true);
-    setScanError('');
-    let textWasRead = false;
-    try {
+  const recognizeTicket = useCallback(async (
+    source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement,
+  ): Promise<TicketScanValues> => {
       const canvas = prepareCanvas(source);
       const worker = englishWorkerRef.current;
       if (!worker) throw new Error('The English scanner is still preparing. Try again shortly.');
@@ -364,62 +439,148 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       const ticketText = ticketResult.data.text.trim();
       if (ticketText.length < 8) throw new Error('No readable ticket text was found.');
 
-      textWasRead = true;
-      const emptyAmounts: Required<TicketAmountReadings> = {
-        totalFare: [],
-        seatFare: [],
-        due: [],
-        paid: [],
-      };
-      setForm(extractTicketValues(ticketText, routeFares, emptyAmounts));
-      const amountReadings = await readAmountFields(
+      const ticketLines = getOcrLines(ticketResult.data.blocks);
+      const amountRecognition = await readAmountFields(
         worker,
         canvas,
-        getOcrLines(ticketResult.data.blocks),
+        ticketLines,
       );
-      const extracted = extractTicketValues(ticketText, routeFares, amountReadings);
-      setForm(extracted);
-      setDueFromTicket(extracted.paymentMode === 'due');
+      const values = extractTicketValues(ticketText, routeFares, amountRecognition.readings);
+      return {
+        ...values,
+        doubtfulFields: [...new Set([
+          ...getDoubtfulFields(ticketLines),
+          ...amountRecognition.doubtfulFields,
+        ])],
+      };
+  }, [routeFares]);
+
+  useEffect(() => {
+    if (!open || !cameraReady || !workerReady) return undefined;
+    let active = true;
+    let inFlight = false;
+    let completed = false;
+    let timer: number | null = null;
+    let previousSignature = '';
+    let consecutiveMatches = 0;
+    let timeoutMessageShown = false;
+    const scanStartedAt = Date.now();
+
+    const scheduleNext = (delay: number) => {
+      if (!active || completed || document.hidden || timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        void scanFrame();
+      }, delay);
+    };
+
+    const completeScan = (values: TicketScanValues) => {
+      completed = true;
+      setScanStatus('complete');
+      setAutoMessage('');
+      stopCamera();
+      navigator.vibrate?.(70);
       if (audioContextRef.current) {
         void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read this ticket.';
-      setScanError(textWasRead
-        ? `Could not check the printed amounts. ${message} Fill any highlighted amount fields by hand.`
-        : `Could not read the ticket. ${message} Scan again.`);
-      vibrateAfterFailure();
-      if (audioContextRef.current) {
-        void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
-      }
-    } finally {
-      setReading(false);
-    }
-  };
+      completionTimerRef.current = window.setTimeout(() => {
+        if (!active) return;
+        setDueFromTicket(values.paymentMode === 'due');
+        setForm(values);
+      }, 350);
+    };
 
-  const scanCurrentFrame = () => {
-    primeAudio();
-    const video = videoRef.current;
-    if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      setScanError('The camera is not ready yet. Wait for the picture, then scan again.');
-      vibrateAfterFailure();
-      if (audioContextRef.current) {
-        void playScanSound(audioContextRef.current, false).catch((error: unknown) => console.error('Could not play scan failure sound:', error));
+    const scanFrame = async () => {
+      if (!active || completed || document.hidden || inFlight) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        if (!timeoutMessageShown && Date.now() - scanStartedAt >= 15_000) {
+          setAutoMessage('Still scanning — hold the whole ticket inside the guide.');
+          timeoutMessageShown = true;
+        }
+        scheduleNext(1500);
+        return;
       }
-      return;
-    }
-    void recognizeTicket(video);
-  };
+
+      inFlight = true;
+      setReading(true);
+      const frameStartedAt = Date.now();
+      try {
+        const values = await recognizeTicket(video);
+        if (!active || completed || document.hidden) return;
+        setScanError('');
+        const decision = evaluateTicketFrame(values, previousSignature, consecutiveMatches);
+        if (!decision.complete) {
+          previousSignature = '';
+          consecutiveMatches = 0;
+          setScanStatus('scanning');
+        } else {
+          previousSignature = decision.signature;
+          consecutiveMatches = decision.consecutiveFrames;
+          setScanStatus('candidate');
+          if (decision.accepted) completeScan(values);
+        }
+      } catch (error) {
+        if (!active || completed || document.hidden) return;
+        const message = error instanceof Error ? error.message : 'OCR could not read this frame.';
+        setScanError(`Could not read this frame (${message}). Continuing to scan.`);
+        previousSignature = '';
+        consecutiveMatches = 0;
+        setScanStatus('scanning');
+      } finally {
+        inFlight = false;
+        setReading(false);
+        if (active && !completed && !document.hidden) {
+          if (!timeoutMessageShown && Date.now() - scanStartedAt >= 15_000) {
+            setAutoMessage('Still scanning — hold the whole ticket inside the guide.');
+            timeoutMessageShown = true;
+          }
+          scheduleNext(Math.max(0, 1500 - (Date.now() - frameStartedAt)));
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      const tracks = streamRef.current?.getVideoTracks() ?? [];
+      tracks.forEach((track) => { track.enabled = !document.hidden; });
+      if (document.hidden) {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = null;
+      } else {
+        scheduleNext(0);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    handleVisibilityChange();
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (timer !== null) window.clearTimeout(timer);
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
+    };
+  }, [cameraReady, open, recognizeTicket, stopCamera, workerReady]);
 
   const scanGalleryImage = async (file: File | undefined) => {
-    if (!file) return;
-    primeAudio();
+    if (!file || reading) return;
+    setReading(true);
+    setScanError('');
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
       image.src = url;
       await image.decode();
-      await recognizeTicket(image);
+      const values = await recognizeTicket(image);
+      setScanStatus('complete');
+      setDueFromTicket(values.paymentMode === 'due');
+      setForm(values);
+      navigator.vibrate?.(70);
+      if (audioContextRef.current) {
+        void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not open the selected image.';
       setScanError(`Could not read the selected photo. ${message} Choose another photo or scan again.`);
@@ -428,6 +589,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
       }
     } finally {
+      setReading(false);
       URL.revokeObjectURL(url);
       if (galleryRef.current) galleryRef.current.value = '';
     }
@@ -505,7 +667,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const renderField = (
     key: keyof TicketScanValues,
     label: string,
-    options: { required?: boolean; numeric?: boolean; invalid?: boolean; help?: string } = {},
+    options: { required?: boolean; numeric?: boolean; invalid?: boolean; doubtful?: boolean; help?: string } = {},
   ) => {
     if (!form) return null;
     const value = String(form[key] ?? '');
@@ -521,10 +683,15 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
           onChange={(event) => updateForm(key, event.target.value)}
           aria-invalid={Boolean(invalid)}
           className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white outline-none focus:ring-2 ${
-            invalid ? 'border-red-500 ring-red-200' : 'border-slate-300 focus:ring-blue-200'
+            invalid
+              ? 'border-red-500 ring-red-200'
+              : options.doubtful
+                ? 'border-amber-500 bg-amber-50 focus:ring-amber-200'
+                : 'border-slate-300 focus:ring-blue-200'
           }`}
         />
         {invalid && <span className="block text-xs text-red-700">Required — fill this in to continue.</span>}
+        {!invalid && options.doubtful && <span className="block text-xs text-amber-800">Check this reading.</span>}
         {options.help && <span className="block text-xs text-amber-800">{options.help}</span>}
       </label>
     );
@@ -551,30 +718,32 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
 
         {!form ? (
           <div className="p-4 space-y-4">
-            <p className="text-sm text-slate-600">Place the whole ticket inside the guide. It is read on this device only when you tap Scan.</p>
+            <p className="text-sm text-slate-600">Hold the whole ticket inside the guide. It is scanned automatically on this device.</p>
             <div className="relative overflow-hidden rounded-xl bg-black aspect-[4/5] max-h-[58vh]">
               <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
               <div aria-hidden="true" className="pointer-events-none absolute inset-[6%] border-4 border-white/90 rounded-md shadow-[0_0_0_999px_rgba(0,0,0,0.2)]" />
-              {reading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-black/55 text-white text-lg font-bold">
-                  Reading...
-                </div>
-              )}
+              <div
+                role="status"
+                aria-label={scanStatus === 'complete' ? 'Ticket found' : 'Scanning ticket'}
+                className={`absolute top-3 right-3 w-16 h-16 rounded-full border-4 border-white shadow-lg ${
+                  scanStatus === 'complete'
+                    ? 'bg-green-500'
+                    : reading || scanStatus === 'candidate'
+                      ? 'bg-yellow-400'
+                      : 'bg-white'
+                }`}
+              />
             </div>
             {!workerReady && !workerError && <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">Preparing English scanner...</p>}
+            {!cameraReady && !cameraError && <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">Opening rear camera...</p>}
             {workerError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">Could not prepare the scanner: {workerError}. Close and reopen Scan ticket to try again.</p>}
             {cameraError && <p role="alert" className="p-3 text-sm text-amber-900 bg-amber-100 rounded-lg">{cameraError}</p>}
             {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={scanCurrentFrame}
-                disabled={reading || !workerReady}
-                className="min-h-[58px] flex items-center justify-center gap-2 rounded-xl bg-blue-700 text-white text-lg font-bold hover:bg-blue-800 disabled:opacity-60"
-              >
-                <ScanLine className="w-6 h-6" />
-                {reading ? 'Reading...' : !workerReady ? 'Preparing...' : scanError ? 'Scan again' : 'Scan'}
-              </button>
+            {autoMessage && <p role="status" className="p-3 text-sm text-amber-900 bg-amber-100 rounded-lg">{autoMessage}</p>}
+            <p className="text-center text-xs text-slate-500" aria-live="polite">
+              {reading ? 'Reading ticket…' : scanStatus === 'candidate' ? 'Checking the same values in another frame…' : 'Automatically checking every 1.5 seconds'}
+            </p>
+            {cameraError && <div className="grid grid-cols-1 gap-3">
               <button
                 type="button"
                 onClick={() => galleryRef.current?.click()}
@@ -584,7 +753,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 <ImagePlus className="w-5 h-5" />
                 Choose photo
               </button>
-            </div>
+            </div>}
             <input
               ref={galleryRef}
               type="file"
@@ -617,6 +786,11 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 {form.fareWarning}
               </p>
             )}
+            {form.doubtfulFields.length > 0 && (
+              <p role="status" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
+                Yellow fields have lower OCR confidence. Please check them before adding the row.
+              </p>
+            )}
             {!reading && fieldsNotFound.length > 0 && (
               <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">
                 Not found on the ticket (left blank): {fieldsNotFound.join(', ')}.
@@ -630,17 +804,22 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                   onChange={(event) => updateForm('operator', event.target.value)}
                   aria-invalid={operatorMissing}
                   className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
-                    operatorMissing ? 'border-red-500' : 'border-slate-300'
+                    operatorMissing
+                      ? 'border-red-500'
+                      : form.doubtfulFields.includes('operator')
+                        ? 'border-amber-500 bg-amber-50'
+                        : 'border-slate-300'
                   }`}
                 >
                   <option value="">Choose operator</option>
                   {SUPPORTED_OPERATORS.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
                 </select>
                 {operatorMissing && <span className="block text-xs text-red-700">Choose one of the three operators.</span>}
+                {!operatorMissing && form.doubtfulFields.includes('operator') && <span className="block text-xs text-amber-800">Check this reading.</span>}
               </label>
-              {renderField('passengerName', 'Passenger name', { invalid: !form.passengerName })}
-              {renderField('phoneNumber', 'Phone number', { invalid: !form.phoneNumber })}
-              {renderField('coachNumber', 'Coach number', { required: true })}
+              {renderField('passengerName', 'Passenger name', { invalid: !form.passengerName, doubtful: form.doubtfulFields.includes('passengerName') })}
+              {renderField('phoneNumber', 'Phone number', { invalid: !form.phoneNumber, doubtful: form.doubtfulFields.includes('phoneNumber') })}
+              {renderField('coachNumber', 'Coach number', { required: true, doubtful: form.doubtfulFields.includes('coachNumber') })}
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">Travel date</span>
                 <input
@@ -649,21 +828,23 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                   onChange={(event) => updateForm('travelDate', event.target.value)}
                   aria-invalid={dateMissing}
                   className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
-                    dateMissing ? 'border-red-500' : 'border-slate-300'
+                    dateMissing
+                      ? 'border-red-500'
+                      : form.doubtfulFields.includes('travelDate')
+                        ? 'border-amber-500 bg-amber-50'
+                        : 'border-slate-300'
                   }`}
                 />
                 {dateMissing && <span className="block text-xs text-red-700">Required — enter the journey date.</span>}
+                {!dateMissing && form.doubtfulFields.includes('travelDate') && <span className="block text-xs text-amber-800">Check this reading.</span>}
               </label>
-              {renderField('toPlace', 'To', { invalid: !form.toPlace })}
-              {renderField('tickets', 'Tickets', { numeric: true, invalid: !form.tickets })}
-              {renderField('totalTaka', 'Total taka', { required: true, numeric: true, invalid: totalMissing })}
-              {renderField('cashReceived', 'Cash received', { numeric: true })}
-              {renderField('due', 'Due', { numeric: true })}
+              {renderField('toPlace', 'To', { invalid: !form.toPlace, doubtful: form.doubtfulFields.includes('toPlace') })}
+              {renderField('tickets', 'Tickets', { numeric: true, invalid: !form.tickets, doubtful: form.doubtfulFields.includes('tickets') })}
+              {renderField('totalTaka', 'Total taka', { required: true, numeric: true, invalid: totalMissing, doubtful: form.doubtfulFields.includes('totalTaka') })}
+              {renderField('cashReceived', 'Cash received', { numeric: true, doubtful: form.doubtfulFields.includes('cashReceived') })}
+              {renderField('due', 'Due', { numeric: true, doubtful: form.doubtfulFields.includes('due') })}
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setForm(null)} disabled={reading} className="min-h-[48px] px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold disabled:opacity-50">
-                Scan again
-              </button>
               <button
                 type="button"
                 onClick={confirmScan}
