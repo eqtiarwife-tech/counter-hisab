@@ -15,6 +15,10 @@ import {
 } from '../types/ledger';
 import { ExcelDateCell } from './ExcelDateCell';
 import { primeTicketScanAudio, TicketScannerModal } from './TicketScannerModal';
+import {
+  GeminiTicketScannerModal,
+  primeGeminiScanAudio,
+} from './GeminiTicketScannerModal';
 
 interface TicketSalesGridProps {
   sales: TicketSale[];
@@ -112,6 +116,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const [editingValues, setEditingValues] = useState<Record<string, RowEditState>>({});
   const editingRef = useRef<Record<string, RowEditState>>({});
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [geminiScannerOpen, setGeminiScannerOpen] = useState(false);
+  const [geminiFallbackMessage, setGeminiFallbackMessage] = useState('');
+  const geminiFallbackTimerRef = useRef<number | null>(null);
   const [recentScanId, setRecentScanId] = useState<string | null>(null);
   const [undoingScan, setUndoingScan] = useState(false);
   const recentScanTimerRef = useRef<number | null>(null);
@@ -272,6 +279,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   useEffect(() => () => {
     if (recentScanTimerRef.current !== null) {
       window.clearTimeout(recentScanTimerRef.current);
+    }
+    if (geminiFallbackTimerRef.current !== null) {
+      window.clearTimeout(geminiFallbackTimerRef.current);
     }
   }, []);
 
@@ -686,6 +696,17 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           >
             Scan ticket
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              primeTicketScanAudio();
+              primeGeminiScanAudio();
+              setGeminiScannerOpen(true);
+            }}
+            className="min-h-[40px] px-3 py-1.5 rounded-lg md:rounded-sm bg-indigo-100 text-indigo-900 text-xs md:text-sm font-bold hover:bg-indigo-200 whitespace-nowrap"
+          >
+            Scan by Gemini
+          </button>
           <span className="md:hidden text-xs font-semibold font-mono-num text-blue-100">
             {sales.length} saved
           </span>
@@ -708,6 +729,15 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
             <Undo2 className="h-4 w-4" />
             Undo
           </button>
+        </div>
+      )}
+      {geminiFallbackMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-[80] max-w-sm rounded-lg bg-amber-100 px-4 py-3 text-sm font-semibold text-amber-950 shadow-lg"
+        >
+          {geminiFallbackMessage}
         </div>
       )}
 
@@ -1752,6 +1782,24 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         routeFares={routeFares}
         onClose={() => setScannerOpen(false)}
         onAutoAdd={addScannedTicket}
+      />
+      <GeminiTicketScannerModal
+        open={geminiScannerOpen}
+        operators={operators}
+        onClose={() => setGeminiScannerOpen(false)}
+        onAutoAdd={addScannedTicket}
+        onFallback={() => {
+          setGeminiScannerOpen(false);
+          setGeminiFallbackMessage('Gemini is unavailable. Switched to Scan ticket.');
+          if (geminiFallbackTimerRef.current !== null) {
+            window.clearTimeout(geminiFallbackTimerRef.current);
+          }
+          geminiFallbackTimerRef.current = window.setTimeout(() => {
+            geminiFallbackTimerRef.current = null;
+            setGeminiFallbackMessage('');
+          }, 5000);
+          setScannerOpen(true);
+        }}
       />
     </section>
   );

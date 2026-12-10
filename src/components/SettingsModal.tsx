@@ -8,6 +8,9 @@ import type {
   UserSettings,
 } from '../types/ledger';
 
+const GEMINI_API_KEY_STORAGE = 'counterHisabGeminiApiKey';
+const GEMINI_TEST_MODEL = 'gemini-3.5-flash-lite';
+
 const routeFaresEqual = (left: RouteFares, right: RouteFares): boolean => {
   const leftOperators = Object.keys(left).sort();
   const rightOperators = Object.keys(right).sort();
@@ -71,6 +74,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const savingCount = useRef(0);
   const [savingRouteFares, setSavingRouteFares] = useState(false);
   const [routeFareError, setRouteFareError] = useState('');
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiKeySuffix, setGeminiKeySuffix] = useState('');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [testingGeminiKey, setTestingGeminiKey] = useState(false);
+  const [geminiKeyStatus, setGeminiKeyStatus] = useState('');
+  const [geminiKeyStatusError, setGeminiKeyStatusError] = useState(false);
 
   useEffect(() => {
     if (open || savingCount.current > 0) return;
@@ -80,6 +89,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     routeFaresRef.current = savedFares;
     setRouteFares(savedFares);
   }, [open, settings.routeFares]);
+
+  useEffect(() => {
+    if (!open) return;
+    setGeminiKeyInput('');
+    setShowGeminiKey(false);
+    setGeminiKeyStatus('');
+    try {
+      const savedKey = window.localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+      setGeminiKeySuffix(savedKey.slice(-4));
+    } catch (_error) {
+      setGeminiKeySuffix('');
+      setGeminiKeyStatus('This browser cannot save the Gemini key.');
+      setGeminiKeyStatusError(true);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open || operators.length === 0) return;
@@ -207,6 +231,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const saveGeminiKey = () => {
+    const key = geminiKeyInput.trim();
+    if (!key) {
+      setGeminiKeyStatus('Enter a Gemini API key first.');
+      setGeminiKeyStatusError(true);
+      return;
+    }
+    try {
+      window.localStorage.setItem(GEMINI_API_KEY_STORAGE, key);
+      setGeminiKeySuffix(key.slice(-4));
+      setGeminiKeyInput('');
+      setShowGeminiKey(false);
+      setGeminiKeyStatus('Gemini key saved in this browser.');
+      setGeminiKeyStatusError(false);
+    } catch (_error) {
+      setGeminiKeyStatus('Could not save the key in this browser.');
+      setGeminiKeyStatusError(true);
+    }
+  };
+
+  const removeGeminiKey = () => {
+    try {
+      window.localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+      setGeminiKeySuffix('');
+      setGeminiKeyInput('');
+      setShowGeminiKey(false);
+      setGeminiKeyStatus('Gemini key removed from this browser.');
+      setGeminiKeyStatusError(false);
+    } catch (_error) {
+      setGeminiKeyStatus('Could not remove the key from this browser.');
+      setGeminiKeyStatusError(true);
+    }
+  };
+
+  const testGeminiKey = () => {
+    let key = '';
+    try {
+      key = window.localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+    } catch (_error) {
+      setGeminiKeyStatus('This browser cannot read the saved Gemini key.');
+      setGeminiKeyStatusError(true);
+      return;
+    }
+    if (!key) {
+      setGeminiKeyStatus('Save a Gemini API key before testing it.');
+      setGeminiKeyStatusError(true);
+      return;
+    }
+    setTestingGeminiKey(true);
+    setGeminiKeyStatus('Testing Gemini key…');
+    setGeminiKeyStatusError(false);
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TEST_MODEL}?key=${encodeURIComponent(key)}`,
+    ).then((response) => {
+      if (!response.ok) {
+        if (response.status === 429) throw new Error('Gemini daily limit reached.');
+        throw new Error('Gemini could not verify this key. Check the key and API access.');
+      }
+      return response.json();
+    }).then((model) => {
+      if (!model || model.name !== `models/${GEMINI_TEST_MODEL}`) {
+        throw new Error('Gemini returned an unexpected model response.');
+      }
+      setGeminiKeyStatus('Gemini key works.');
+      setGeminiKeyStatusError(false);
+    }).catch((error: unknown) => {
+      setGeminiKeyStatus(error instanceof Error ? error.message : 'Could not reach Gemini.');
+      setGeminiKeyStatusError(true);
+    }).finally(() => {
+      setTestingGeminiKey(false);
+    });
+  };
+
   if (!open) return null;
 
   return (
@@ -244,6 +341,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </label>
           </div>
+
+          <section className="border border-slate-300 rounded-xl md:rounded-sm p-4 space-y-3 bg-white">
+            <div>
+              <h3 className="font-semibold text-slate-900">Gemini API key</h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Stored only in this browser and sent directly to Google when you test or scan.
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Restrict the key to this site and the Gemini API in Google AI Studio.
+              </p>
+              {geminiKeySuffix && (
+                <p className="mt-1 text-xs text-slate-600">
+                  Saved key ending in {geminiKeySuffix}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiKeyInput}
+                onChange={(event) => setGeminiKeyInput(event.target.value)}
+                placeholder={geminiKeySuffix ? `Replace saved key (ends in ${geminiKeySuffix})` : 'Paste Gemini API key'}
+                aria-label="Gemini API key"
+                autoComplete="new-password"
+                className="min-w-[180px] flex-1 min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg outline-none focus:border-indigo-600"
+              />
+              <button
+                type="button"
+                aria-pressed={showGeminiKey}
+                onClick={() => setShowGeminiKey((visible) => !visible)}
+                className="min-h-[44px] px-3 border border-slate-300 rounded-lg font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {showGeminiKey ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={saveGeminiKey}
+                disabled={!geminiKeyInput.trim()}
+                className="min-h-[40px] px-3 rounded-lg bg-indigo-700 text-white font-semibold hover:bg-indigo-800 disabled:opacity-50"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={testGeminiKey}
+                disabled={!geminiKeySuffix || testingGeminiKey}
+                className="min-h-[40px] px-3 rounded-lg border border-indigo-700 text-indigo-800 font-semibold hover:bg-indigo-50 disabled:opacity-50"
+              >
+                {testingGeminiKey ? 'Testing…' : 'Test key'}
+              </button>
+              <button
+                type="button"
+                onClick={removeGeminiKey}
+                disabled={!geminiKeySuffix}
+                className="min-h-[40px] px-3 rounded-lg border border-red-300 text-red-700 font-semibold hover:bg-red-50 disabled:opacity-50"
+              >
+                Remove key
+              </button>
+            </div>
+            {geminiKeyStatus && (
+              <p role={geminiKeyStatusError ? 'alert' : 'status'} className={`text-xs ${geminiKeyStatusError ? 'text-red-700' : 'text-slate-600'}`}>
+                {geminiKeyStatus}
+              </p>
+            )}
+          </section>
 
           <div className="border border-slate-300 rounded-xl md:rounded-sm overflow-hidden">
             <div className="px-3.5 py-2.5 bg-slate-100 border-b border-slate-300 font-semibold text-slate-900">
