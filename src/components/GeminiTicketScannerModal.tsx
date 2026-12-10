@@ -140,7 +140,9 @@ const BANGLA_NUMBER_WORDS: Record<string, number> = {
   সাত: 7, আট: 8, নয়: 9, নয়: 9, দশ: 10, এগারো: 11, বারো: 12, তেরো: 13,
   চৌদ্দ: 14, পনেরো: 15, ষোল: 16, সতেরো: 17, আঠারো: 18, উনিশ: 19,
   বিশ: 20, ত্রিশ: 30, চল্লিশ: 40, পঞ্চাশ: 50, ষাট: 60, সত্তর: 70,
-  আশি: 80, নব্বই: 90, শত: 100, শো: 100, হাজার: 1000,
+  আশি: 80, নব্বই: 90, একশ: 100, দুইশ: 200, তিনশ: 300, চারশ: 400,
+  পাঁচশ: 500, ছয়শ: 600, ছয়শ: 600, সাতশ: 700, আটশ: 800, নয়শ: 900,
+  নয়শ: 900, শত: 100, শো: 100, হাজার: 1000,
 };
 
 const parseSpokenNumber = (raw: string): string => {
@@ -216,8 +218,16 @@ const parseBanglaVoiceEntry = (
   const amountText = getVoiceField(transcript, [
     'total fare', 'amount', 'fare', 'ভাড়া', 'ভাড়া', 'মোট ভাড়া',
   ]);
-  const amountWithUnit = /([^,،।;]+?)\s*(?:টাকা|taka)/i.exec(normalizedTranscript)?.[1] ?? '';
-  const amountValue = parseSpokenNumber(amountText || amountWithUnit);
+  const amountWithUnitMatch = /([^,،।;]+?)\s*(?:টাকা|taka)/i.exec(normalizedTranscript);
+  const amountWithUnit = amountWithUnitMatch?.[1] ?? '';
+  const amountDigitMatches = [...amountWithUnit.matchAll(/\d+(?:\.\d+)?/g)];
+  const amountDigitMatch = amountDigitMatches[amountDigitMatches.length - 1];
+  const amountDigits = amountDigitMatch?.[0] ?? '';
+  const amountStart = amountDigitMatch && amountWithUnitMatch
+    ? amountWithUnitMatch.index + amountDigitMatch.index
+    : amountWithUnitMatch?.index;
+  const amountValue = parseSpokenNumber(amountText) ||
+    (amountDigits ? normalizeNumber(amountDigits) : parseSpokenNumber(amountWithUnit));
   const dateText = getVoiceField(transcript, ['journey date', 'travel date', 'যাত্রার তারিখ', 'তারিখ']);
   const ticketText = getVoiceField(transcript, [
     'ticket count', 'tickets', 'টিকিট সংখ্যা', 'টিকেট সংখ্যা', 'টিকিট',
@@ -230,17 +240,44 @@ const parseBanglaVoiceEntry = (
     'passenger name', 'যাত্রীর নাম', 'যাত্রী', 'নাম',
   ]);
   const date = parseTicketDate(dateText);
+  const currentDate = new Date();
+  const today = [
+    currentDate.getFullYear(),
+    String(currentDate.getMonth() + 1).padStart(2, '0'),
+    String(currentDate.getDate()).padStart(2, '0'),
+  ].join('-');
+  const operatorIndex = selectedOperator
+    ? normalizedTranscript.toLocaleLowerCase().indexOf(selectedOperator.name.toLocaleLowerCase())
+    : -1;
+  const operatorEnd = operatorIndex < 0 || !selectedOperator
+    ? 0
+    : operatorIndex + selectedOperator.name.length;
+  const coachAmountIndex = amountDigits ? coachText.lastIndexOf(amountDigits) : -1;
+  const coachBeforeAmount = coachAmountIndex >= 0
+    ? coachText.slice(0, coachAmountIndex)
+    : coachText;
+  const implicitCoach = coachBeforeAmount.trim() || parseSpokenNumber(
+    normalizedTranscript.slice(operatorEnd, amountStart ?? normalizedTranscript.length)
+      .replace(/^\s*(?:কোচ(?:\s*(?:নম্বর|নাম্বার))?|coach(?:\s*(?:number|no))?)\s*/i, '')
+      .replace(/^[\s,:：\-]+|[\s,:：\-]+$/g, ''),
+  );
+  const unitMatch = /(?:টাকা|taka)/i.exec(normalizedTranscript);
+  const implicitDestination = unitMatch
+    ? normalizedTranscript.slice(unitMatch.index + unitMatch[0].length)
+      .replace(/^\s*(?:গন্তব্য|destination)?\s*[:：,\-]?\s*/i, '')
+      .replace(/^[\s,،।;:\-]+|[\s,،।;:\-]+$/g, '')
+    : '';
 
   return {
     operator: selectedOperator?.name ?? '',
     operatorWarning: selectedOperator ? '' : 'Select the bus operator.',
     passengerName,
     phoneNumber: normalizeDigits(phoneText).replace(/\D/g, ''),
-    coachNumber: parseSpokenNumber(coachText) || coachText,
-    travelDate: date,
+    coachNumber: parseSpokenNumber(implicitCoach) || implicitCoach,
+    travelDate: date || today,
     dateNeedsConfirmation: Boolean(dateText) && !date,
-    toPlace: destination,
-    tickets: parseSpokenNumber(ticketText),
+    toPlace: destination || implicitDestination,
+    tickets: parseSpokenNumber(ticketText) || '1',
     totalTaka: amountValue,
     cashReceived: '',
     due: '',
@@ -540,6 +577,7 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   const photoLoadInProgressRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceResultHandledRef = useRef(false);
+  const voiceEntryRef = useRef(false);
   const scanImageRef = useRef<(image: string) => Promise<void>>(async () => undefined);
   const fallbackTimerRef = useRef<number | null>(null);
   const [cameraError, setCameraError] = useState('');
@@ -578,6 +616,7 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
     autoScanLockedRef.current = false;
     photoLoadInProgressRef.current = false;
     voiceResultHandledRef.current = false;
+    voiceEntryRef.current = false;
     primeGeminiScanAudio();
 
     let savedKey = '';
@@ -667,6 +706,8 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   const scanImage = async (image: string) => {
     if (scanInProgressRef.current) return;
     scanInProgressRef.current = true;
+    addStartedRef.current = false;
+    voiceEntryRef.current = false;
     if (recognitionRef.current) {
       const recognition = recognitionRef.current;
       recognitionRef.current = null;
@@ -869,8 +910,8 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
         due: '',
       }, operators);
       Object.assign(values, parseBanglaVoiceEntry(transcript, operators));
+      voiceEntryRef.current = true;
       resultReadyRef.current = true;
-      addStartedRef.current = false;
       setScanError('');
       setForm(values);
     };
@@ -889,8 +930,10 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
       }
     };
     recognitionRef.current = recognition;
+    voiceEntryRef.current = true;
     setForm(null);
     resultReadyRef.current = false;
+    addStartedRef.current = false;
     setScanError('');
     setVoiceListening(true);
     try {
@@ -953,7 +996,11 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
     });
   };
 
-  const missingFields = form ? getMissingFields(form) : [];
+  const missingFields = form
+    ? getMissingFields(form).filter((field) =>
+      !voiceEntryRef.current || (field !== 'passengerName' && field !== 'phoneNumber'),
+    )
+    : [];
 
   useEffect(() => {
     if (
@@ -976,7 +1023,6 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
     };
     void onAutoAdd(values).then(() => {
       resultReadyRef.current = false;
-      addStartedRef.current = false;
       setForm(null);
       setScanError('');
       if (soundEnabled) {
@@ -988,10 +1034,11 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
           typeof window.SpeechSynthesisUtterance === 'function'
         ) {
           window.speechSynthesis.speak(new window.SpeechSynthesisUtterance(
-            `${values.passengerName}, coach ${values.coachNumber}, ${values.totalTaka} taka.`,
+            `${values.passengerName || values.operator}, coach ${values.coachNumber}, ${values.totalTaka} taka.`,
           ));
         }
       }
+      voiceEntryRef.current = false;
     }).catch((error: unknown) => {
       setScanError(error instanceof Error ? `Could not add this entry. ${error.message}` : 'Could not add this entry.');
     });
@@ -1125,7 +1172,7 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
             </button>
             {voiceListening && (
               <p role="status" className="text-center text-sm text-slate-600">
-                Say operator, passenger name, coach, amount, destination, date, ticket count, and phone number.
+                Say the operator, coach number, fare in taka, and destination; for example, “এনা, কোচ চার, ভাড়া ৫৩০ টাকা, গন্তব্য ঢাকা.” Date defaults to today and ticket count to one; passenger name and phone can be left blank.
               </p>
             )}
             <input
