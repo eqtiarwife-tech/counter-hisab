@@ -14,7 +14,62 @@ export const TICKET_FIELD_LABELS = {
   paid: ['Amount Paid', 'Paid Amount', 'Cash Received', 'Paid'],
 } as const;
 
-export const SUPPORTED_OPERATORS = ['Ena', 'Lal Sabuj', 'Imperial'] as const;
+export interface TicketColorProfile {
+  blueBandRatio: number;
+  lightBlueRatio: number;
+  whiteBackgroundRatio: number;
+  orangeTopRatio: number;
+}
+
+export const TICKET_COMPANY_CONFIG = [
+  {
+    operator: 'Lal Sabuj',
+    color: 'white',
+    fieldLabels: ['Departure Time', 'Seat Fare', 'Total Fare', 'Boarding', 'Dropping', 'Printed Time'],
+  },
+  {
+    operator: 'Ena',
+    color: 'blue-bands',
+    fieldLabels: ['PNR', 'Issued By', 'Serial No', 'Departure Time', 'Mobile', 'Seats'],
+  },
+  {
+    operator: 'Imperial',
+    color: 'light-blue',
+    fieldLabels: ['Ticket#', 'Coach No', 'Journey Date', 'Seat No', 'Issued By', 'Online Booking'],
+  },
+] as const;
+
+export const SUPPORTED_OPERATORS = TICKET_COMPANY_CONFIG.map(({ operator }) => operator);
+
+const KNOWN_DESTINATIONS = ['Sonapur', 'Chittagong', 'Mirpur'];
+
+const normalizeTicketText = (value: string): string =>
+  ` ${value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+export function detectTicketOperator(
+  text: string,
+  colors?: TicketColorProfile,
+): string {
+  if (!colors) return '';
+  const normalizedText = normalizeTicketText(text);
+  const hasDestination = KNOWN_DESTINATIONS.some((destination) =>
+    normalizedText.includes(normalizeTicketText(destination)),
+  );
+  const matches = TICKET_COMPANY_CONFIG.filter(({ color, fieldLabels }) => {
+    const colorMatches = color === 'white'
+      ? colors.whiteBackgroundRatio >= 0.45 && colors.blueBandRatio < 0.2
+      : color === 'blue-bands'
+        ? colors.blueBandRatio >= 0.18 &&
+          (colors.orangeTopRatio >= 0.002 || colors.blueBandRatio >= 0.35)
+        : colors.lightBlueRatio >= 0.2 && colors.blueBandRatio < 0.35;
+    if (!colorMatches) return false;
+    const matchedFields = fieldLabels.filter((label) =>
+      normalizedText.includes(normalizeTicketText(label)),
+    ).length;
+    return hasDestination ? matchedFields >= 1 : matchedFields >= 3;
+  });
+  return matches.length === 1 ? matches[0].operator : '';
+}
 
 export interface TicketScanValues {
   operator: string;
@@ -40,6 +95,7 @@ export interface TicketAmountReadings {
   seatFare?: string[];
   due?: string[];
   paid?: string[];
+  dueUnclear?: boolean;
 }
 
 export interface TicketFrameDecision {
@@ -294,6 +350,7 @@ export function extractTicketValues(
   text: string,
   routeFares: RouteFares,
   amountReadings?: TicketAmountReadings,
+  detectedOperator = '',
 ): TicketScanValues {
   const dateText = text
     .split(/\r?\n/)
@@ -316,12 +373,15 @@ export function extractTicketValues(
   const seatFare = readMoney(
     amountReadings?.seatFare ?? extractLabelValues(text, TICKET_FIELD_LABELS.seatFare),
   );
-  const due = readMoney(amountReadings?.due ?? extractLabelValues(text, TICKET_FIELD_LABELS.due));
+  const rawDue = readMoney(amountReadings?.due ?? extractLabelValues(text, TICKET_FIELD_LABELS.due));
   const paid = readMoney(amountReadings?.paid ?? extractLabelValues(text, TICKET_FIELD_LABELS.paid));
   const calculatedTotal = seatFare !== undefined && ticketsCount !== undefined
     ? seatFare * ticketsCount
     : undefined;
   const total = totalFare ?? calculatedTotal;
+  const dueUnclear = amountReadings?.dueUnclear === true ||
+    (rawDue !== undefined && total !== undefined && rawDue > total);
+  const due = dueUnclear ? undefined : rawDue;
   const fareMatchesSeatTotal = total !== undefined &&
     calculatedTotal !== undefined &&
     total === calculatedTotal;
@@ -336,8 +396,11 @@ export function extractTicketValues(
   const knownCoachOperators = coachOperators
     .map((operator) => SUPPORTED_OPERATORS.find((name) => normalizedKey(name) === normalizedKey(operator)))
     .filter((operator): operator is (typeof SUPPORTED_OPERATORS)[number] => Boolean(operator));
-  const operator = knownCoachOperators.length === 1 ? knownCoachOperators[0] : '';
-  const operatorWarning = knownCoachOperators.length > 1
+  const operator = detectedOperator ||
+    (knownCoachOperators.length === 1 ? knownCoachOperators[0] : '');
+  const operatorWarning = operator
+    ? ''
+    : knownCoachOperators.length > 1
     ? 'This coach number matches more than one operator in Settings. Please choose.'
     : knownCoachOperators.length === 0
       ? 'This coach number was not found in Settings. Please choose an operator.'
@@ -350,6 +413,9 @@ export function extractTicketValues(
     paymentMode = 'due';
   } else if (paid !== undefined) {
     cashReceived = String(paid);
+    paymentMode = 'paid';
+  } else if (total !== undefined && !dueUnclear) {
+    cashReceived = String(total);
     paymentMode = 'paid';
   }
 
@@ -382,7 +448,13 @@ export function extractTicketValues(
     totalTaka: total === undefined ? '' : String(total),
     cashReceived,
     due: due === undefined
-      ? total !== undefined && paid !== undefined ? String(Math.max(0, total - paid)) : ''
+      ? dueUnclear
+        ? ''
+        : total !== undefined && paid !== undefined
+          ? String(Math.max(0, total - paid))
+          : total !== undefined
+            ? '0'
+            : ''
       : String(due),
     paymentMode,
   };

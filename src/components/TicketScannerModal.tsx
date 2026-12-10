@@ -6,9 +6,11 @@ import type { RouteFares } from '../types/ledger';
 import {
   evaluateTicketFrame,
   extractTicketValues,
+  detectTicketOperator,
   SUPPORTED_OPERATORS,
   TICKET_FIELD_LABELS,
   type TicketAmountReadings,
+  type TicketColorProfile,
   type TicketScanValues,
 } from '../lib/ticketScan';
 
@@ -34,7 +36,16 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('This browser could not prepare the ticket image.');
   context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+  return canvas;
+};
 
+const prepareOcrCanvas = (source: HTMLCanvasElement): HTMLCanvasElement => {
+  const canvas = document.createElement('canvas');
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('This browser could not prepare the ticket image.');
+  context.drawImage(source, 0, 0);
   const image = context.getImageData(0, 0, canvas.width, canvas.height);
   const contrast = 1.35;
   for (let index = 0; index < image.data.length; index += 4) {
@@ -48,7 +59,55 @@ const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageE
   return canvas;
 };
 
-type AmountField = keyof TicketAmountReadings;
+const measureTicketColors = (source: HTMLCanvasElement): TicketColorProfile => {
+  const context = source.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('This browser could not inspect ticket colors.');
+  const image = context.getImageData(0, 0, source.width, source.height);
+  let samples = 0;
+  let blueBands = 0;
+  let lightBlue = 0;
+  let white = 0;
+  let orangeTopSamples = 0;
+  let orangeTop = 0;
+  const pixelStep = Math.max(1, Math.floor((source.width * source.height) / 16000));
+  for (let pixel = 0; pixel < source.width * source.height; pixel += pixelStep) {
+    const index = pixel * 4;
+    const y = Math.floor(pixel / source.width);
+    const red = image.data[index];
+    const green = image.data[index + 1];
+    const blue = image.data[index + 2];
+    const inBand = y < source.height * 0.15 || y > source.height * 0.85;
+    samples += 1;
+    if (inBand) {
+      if (blue > 100 && blue > red * 1.25 && blue > green * 1.05) blueBands += 1;
+      if (y < source.height * 0.25) {
+        orangeTopSamples += 1;
+        if (red > 160 && green > 70 && green < 190 && red > green * 1.2 && blue < 120) {
+          orangeTop += 1;
+        }
+      }
+    }
+    if (
+      red >= 95 && red <= 220 && green >= 150 && blue >= 185 &&
+      blue >= green * 0.9 && blue - red >= 20
+    ) lightBlue += 1;
+    if (Math.min(red, green, blue) > 215 && Math.max(red, green, blue) - Math.min(red, green, blue) < 35) {
+      white += 1;
+    }
+  }
+  const bandSampleRatio = Math.max(
+    1,
+    Math.round(samples * 0.3),
+  );
+  return {
+    blueBandRatio: blueBands / bandSampleRatio,
+    lightBlueRatio: lightBlue / samples,
+    whiteBackgroundRatio: white / samples,
+    orangeTopRatio: orangeTop / Math.max(1, orangeTopSamples),
+  };
+};
+
+type AmountField = keyof Omit<TicketAmountReadings, 'dueUnclear'>;
 
 const AMOUNT_LABELS: Array<{ field: AmountField; labels: readonly string[] }> = [
   { field: 'totalFare', labels: TICKET_FIELD_LABELS.totalFare },
@@ -235,10 +294,55 @@ const makeAmountCrops = (source: HTMLCanvasElement, lines: Line[]): AmountCrop[]
   return crops;
 };
 
+const makeRedDueCrop = (source: HTMLCanvasElement): HTMLCanvasElement | null => {
+  const context = source.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('This browser could not inspect the handwritten due amount.');
+  const image = context.getImageData(0, 0, source.width, source.height);
+  const startY = Math.floor(source.height * 0.62);
+  let left = source.width;
+  let top = source.height;
+  let right = 0;
+  let bottom = 0;
+  let redPixels = 0;
+  for (let y = startY; y < source.height; y += 1) {
+    for (let x = 0; x < source.width; x += 1) {
+      const index = (y * source.width + x) * 4;
+      const red = image.data[index];
+      if (red > 100 && red > image.data[index + 1] * 1.35 && red > image.data[index + 2] * 1.25) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + 1);
+        bottom = Math.max(bottom, y + 1);
+        redPixels += 1;
+      }
+    }
+  }
+  if (redPixels < 8) return null;
+
+  const crop = cropAndEnlarge(source, { left, top, right, bottom });
+  if (!crop) return null;
+  const cropContext = crop.getContext('2d', { willReadFrequently: true });
+  if (!cropContext) throw new Error('This browser could not prepare the handwritten due amount.');
+  const cropImage = cropContext.getImageData(0, 0, crop.width, crop.height);
+  for (let index = 0; index < cropImage.data.length; index += 4) {
+    const red = cropImage.data[index];
+    const isRed = red > 100 &&
+      red > cropImage.data[index + 1] * 1.35 &&
+      red > cropImage.data[index + 2] * 1.25;
+    const value = isRed ? 0 : 255;
+    cropImage.data[index] = value;
+    cropImage.data[index + 1] = value;
+    cropImage.data[index + 2] = value;
+  }
+  cropContext.putImageData(cropImage, 0, 0);
+  return crop;
+};
+
 const readAmountFields = async (
   worker: Worker,
   source: HTMLCanvasElement,
   lines: Line[],
+  colorSource: HTMLCanvasElement = source,
 ): Promise<AmountRecognition> => {
   const crops = makeAmountCrops(source, lines);
   const readings: Required<TicketAmountReadings> = {
@@ -246,44 +350,62 @@ const readAmountFields = async (
     seatFare: [],
     due: [],
     paid: [],
+    dueUnclear: false,
   };
-  if (!crops.length) return { readings, doubtfulFields: [] };
 
   const gap = 24;
-  const width = Math.max(...crops.map(({ canvas }) => canvas.width));
-  const height = crops.reduce((total, { canvas }) => total + canvas.height + gap, gap);
-  const composite = document.createElement('canvas');
-  composite.width = width;
-  composite.height = height;
-  const context = composite.getContext('2d');
-  if (!context) throw new Error('This browser could not prepare amount fields.');
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, width, height);
-
-  const bands: Array<{ field: AmountField; top: number; bottom: number }> = [];
   const confidenceByField = new Map<AmountField, number[]>();
-  let top = gap;
-  crops.forEach(({ field, canvas }) => {
-    context.drawImage(canvas, 0, top);
-    bands.push({ field, top, bottom: top + canvas.height });
-    top += canvas.height + gap;
-  });
-
   await worker.setParameters({ tessedit_char_whitelist: '0123456789,.' });
   try {
-    const result = await worker.recognize(composite, {}, { text: true, blocks: true });
-    const lines = getOcrLines(result.data.blocks);
-    lines.forEach((line) => {
-      const center = (line.bbox.y0 + line.bbox.y1) / 2;
-      const band = bands.find(({ top: bandTop, bottom }) => center >= bandTop && center <= bottom);
-      if (band) {
-        readings[band.field].push(line.text);
-        confidenceByField.set(band.field, [
-          ...(confidenceByField.get(band.field) ?? []),
-          line.confidence,
+    if (crops.length) {
+      const width = Math.max(...crops.map(({ canvas }) => canvas.width));
+      const height = crops.reduce((total, { canvas }) => total + canvas.height + gap, gap);
+      const composite = document.createElement('canvas');
+      composite.width = width;
+      composite.height = height;
+      const context = composite.getContext('2d');
+      if (!context) throw new Error('This browser could not prepare amount fields.');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, width, height);
+
+      const bands: Array<{ field: AmountField; top: number; bottom: number }> = [];
+      let top = gap;
+      crops.forEach(({ field, canvas }) => {
+        context.drawImage(canvas, 0, top);
+        bands.push({ field, top, bottom: top + canvas.height });
+        top += canvas.height + gap;
+      });
+
+      const result = await worker.recognize(composite, {}, { text: true, blocks: true });
+      const lines = getOcrLines(result.data.blocks);
+      lines.forEach((line) => {
+        const center = (line.bbox.y0 + line.bbox.y1) / 2;
+        const band = bands.find(({ top: bandTop, bottom }) => center >= bandTop && center <= bottom);
+        if (band) {
+          readings[band.field].push(line.text);
+          confidenceByField.set(band.field, [
+            ...(confidenceByField.get(band.field) ?? []),
+            line.confidence,
+          ]);
+        }
+      });
+    }
+
+    const redDueCrop = makeRedDueCrop(colorSource);
+    if (redDueCrop) {
+      const redDueResult = await worker.recognize(redDueCrop, {}, { text: true });
+      const amount = redDueResult.data.text.replace(/[^\d,.]/g, ' ');
+      const recognizedAmount = amount.match(/\d+(?:[,.]\d+)*/)?.[0];
+      if (recognizedAmount && redDueResult.data.confidence >= 60) {
+        readings.due.push(recognizedAmount);
+        confidenceByField.set('due', [
+          ...(confidenceByField.get('due') ?? []),
+          redDueResult.data.confidence,
         ]);
+      } else {
+        readings.dueUnclear = true;
       }
-    });
+    }
   } finally {
     await worker.setParameters({ tessedit_char_whitelist: '' });
   }
@@ -451,7 +573,8 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const recognizeTicket = useCallback(async (
     source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement,
   ): Promise<TicketScanValues> => {
-      const canvas = prepareCanvas(source);
+      const colorCanvas = prepareCanvas(source);
+      const canvas = prepareOcrCanvas(colorCanvas);
       const worker = englishWorkerRef.current;
       if (!worker) throw new Error('The English scanner is still preparing. Try again shortly.');
       const ticketResult = await worker.recognize(canvas, {}, { text: true, blocks: true });
@@ -463,8 +586,18 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         worker,
         canvas,
         ticketLines,
+        colorCanvas,
       );
-      const values = extractTicketValues(ticketText, routeFares, amountRecognition.readings);
+      const detectedOperator = detectTicketOperator(
+        ticketText,
+        measureTicketColors(colorCanvas),
+      );
+      const values = extractTicketValues(
+        ticketText,
+        routeFares,
+        amountRecognition.readings,
+        detectedOperator,
+      );
       return {
         ...values,
         doubtfulFields: [...new Set([
@@ -797,6 +930,14 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
             >
               {reading ? 'Reading…' : 'Scan'}
             </button>
+            <button
+              type="button"
+              onClick={() => void captureFrame()}
+              disabled={reading || !cameraReady || !workerReady}
+              className="w-full min-h-[48px] flex items-center justify-center rounded-xl border border-blue-700 bg-white text-blue-800 font-bold hover:bg-blue-50 disabled:opacity-60"
+            >
+              Capture
+            </button>
             {cameraError && <div className="grid grid-cols-1 gap-3">
               <button
                 type="button"
@@ -879,6 +1020,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 <CalendarDateField
                   value={form.travelDate}
                   onChange={(value) => updateForm('travelDate', value)}
+                  showHint
                   ariaInvalid={dateMissing}
                   inputClassName={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
                     dateMissing

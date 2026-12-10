@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { calculateRowCommission, calculateSaleCommission } from '../lib/commission';
-import { formatEntryDateDisplay, formatEntryTimestamp, formatTaka } from '../lib/businessDay';
+import {
+  formatEntryDateDisplay,
+  formatEntryTimeDisplay,
+  formatEntryTimestamp,
+  formatTaka,
+} from '../lib/businessDay';
 import { SUPPORTED_OPERATORS, type TicketScanValues } from '../lib/ticketScan';
 import {
   type BusOperator,
@@ -141,6 +146,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
 
   const operatorNames: readonly string[] = SUPPORTED_OPERATORS;
   const visibleSales = sales.filter((row) => row.id !== draftSaleId);
+  const newestFirstSales = [...visibleSales].reverse();
 
   const queueExistingRowSave = (
     rowId: string,
@@ -889,7 +895,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         </div>
 
         {/* Saved Ticket Sale Cards */}
-        {visibleSales.map((row, idx) => {
+        {newestFirstSales.map((row, idx) => {
           const rowOp = getRowFieldVal(row, 'operator');
           const rowCoach = getRowFieldVal(row, 'coachNumber');
           const rowCoaches = getCoachesForOperator(rowOp);
@@ -911,7 +917,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100">
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-1 text-xs font-bold font-mono-num bg-blue-100 text-blue-950 rounded-lg">
-                    #{idx + 1}
+                    #{visibleSales.length - idx}
                   </span>
                   <span className="text-sm font-medium font-mono-num text-slate-700">
                     {formatEntryDateDisplay(row.businessDate, row.entryDate)}
@@ -1133,28 +1139,261 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
       </div>
 
       {/* Desktop Excel Table Layout (Preserved) */}
-      <div className="hidden md:block overflow-x-auto excel-grid-scroll bg-[#F5F9FF]">
-        <table className="w-full border-collapse text-left min-w-[1480px]">
+      <div className="hidden md:block bg-[#F5F9FF]">
+        <table className="w-full table-fixed border-collapse text-left text-xs">
+          <colgroup>
+            <col style={{ width: '2%' }} />
+            <col style={{ width: '6%' }} />
+            <col style={{ width: '9%' }} />
+            <col style={{ width: '13%' }} />
+            <col style={{ width: '10%' }} />
+            <col style={{ width: '7%' }} />
+            <col style={{ width: '9%' }} />
+            <col style={{ width: '7%' }} />
+            <col style={{ width: '4%' }} />
+            <col style={{ width: '7%' }} />
+            <col style={{ width: '9%' }} />
+            <col style={{ width: '6%' }} />
+            <col style={{ width: '8%' }} />
+            <col style={{ width: '3%' }} />
+          </colgroup>
           <thead>
-            <tr className="bg-blue-200 border-b border-blue-400 text-[13px] font-semibold text-blue-950">
-              <th className="w-10 px-2 py-2 text-center border-r border-blue-300">#</th>
-              <th className="w-44 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Date of entry</th>
-              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Operator</th>
-              <th className="w-40 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Passenger name</th>
-              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Phone number</th>
-              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Coach number</th>
-              <th className="w-36 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">Travel date</th>
-              <th className="w-32 px-2.5 py-2 border-r border-blue-300 whitespace-nowrap">To</th>
-              <th className="w-20 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Tickets</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Total taka</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Cash received</th>
-              <th className="w-24 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Due</th>
-              <th className="w-28 px-2.5 py-2 text-right border-r border-blue-300 whitespace-nowrap">Commission</th>
-              <th className="w-12 px-2 py-2 text-center" aria-label="Actions"></th>
+            <tr className="bg-blue-200 border-b border-blue-400 text-xs font-semibold leading-tight text-blue-950">
+              <th className="px-0.5 py-1 text-center border-r border-blue-300">#</th>
+              <th className="px-1 py-1 border-r border-blue-300">Date/time</th>
+              <th className="px-1 py-1 border-r border-blue-300">Operator</th>
+              <th className="px-1 py-1 border-r border-blue-300">Passenger name</th>
+              <th className="px-1 py-1 border-r border-blue-300">Phone number</th>
+              <th className="px-1 py-1 border-r border-blue-300">Coach</th>
+              <th className="px-1 py-1 border-r border-blue-300">Travel date</th>
+              <th className="px-1 py-1 border-r border-blue-300">To</th>
+              <th className="px-1 py-1 text-right border-r border-blue-300">Tickets</th>
+              <th className="px-1 py-1 text-right border-r border-blue-300">Total taka</th>
+              <th className="px-1 py-1 text-right border-r border-blue-300">Cash received</th>
+              <th className="px-1 py-1 text-right border-r border-blue-300">Due</th>
+              <th className="px-1 py-1 text-right border-r border-blue-300">Commission</th>
+              <th className="px-0.5 py-1 text-center" aria-label="Actions"></th>
             </tr>
           </thead>
           <tbody>
-            {visibleSales.map((row, idx) => {
+            <tr className="bg-blue-100/55 border-b border-blue-300 h-10">
+              <td className="px-0.5 py-1 text-center font-bold text-blue-950 bg-blue-200/60 border-r border-blue-300">+</td>
+              <td className="px-1 py-1 text-blue-950/80 font-medium border-r border-blue-300 whitespace-nowrap">
+                {savingNew ? 'Saving...' : 'Auto'}
+              </td>
+              <td className="p-0 border-r border-slate-300">
+                <select
+                  ref={setCellRef('new', 'operator')}
+                  value={draft.operator}
+                  aria-label="New row operator"
+                  onChange={(event) => updateDraftOperator(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                >
+                  <option value="">Operator</option>
+                  {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
+                </select>
+              </td>
+              <td className="p-0 border-r border-slate-300">
+                <input
+                  ref={setCellRef('new', 'passengerName')}
+                  value={draft.passengerName}
+                  aria-label="New row passenger name"
+                  onChange={(event) => updateDraft((current) => ({ ...current, passengerName: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      focusNextCol('new', 'passengerName');
+                    }
+                  }}
+                  className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+              <td className="p-0 border-r border-slate-300">
+                <input
+                  ref={setCellRef('new', 'phoneNumber')}
+                  type="tel"
+                  inputMode="numeric"
+                  value={draft.phoneNumber}
+                  aria-label="New row phone number"
+                  onChange={(event) => updateDraft((current) => ({
+                    ...current,
+                    phoneNumber: event.target.value.replace(/\D/g, ''),
+                  }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      focusNextCol('new', 'phoneNumber');
+                    }
+                  }}
+                  className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+              <td className="p-0 border-r border-slate-300">
+                <select
+                  ref={setCellRef('new', 'coachNumber')}
+                  value={draft.coachNumber}
+                  aria-label="New row coach number"
+                  onChange={(event) => updateDraftCoach(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                >
+                  <option value="">Coach</option>
+                  {getCoachesForOperator(draft.operator).map((coach) => (
+                    <option key={coach} value={coach}>{coach}</option>
+                  ))}
+                  {draft.coachNumber && !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
+                    <option value={draft.coachNumber}>{draft.coachNumber}</option>
+                  )}
+                </select>
+              </td>
+              <td className="p-0 border-r border-blue-300">
+                <ExcelDateCell
+                  value={draft.travelDate}
+                  ariaLabel="New row travel date"
+                  inputRef={setCellRef('new', 'travelDate')}
+                  onChange={(value) => updateDraft((current) => ({ ...current, travelDate: value }))}
+                  onEnterRow={() => void commitDraftRow()}
+                />
+              </td>
+              <td className="p-0 border-r border-slate-300">
+                {hasRouteFares(draft.operator, draft.coachNumber) ? (
+                  <select
+                    ref={setCellRef('new', 'toPlace')}
+                    value={draft.toPlace}
+                    aria-label="New row to place"
+                    onChange={(event) => updateDraftInput('toPlace', event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        void commitDraftRow();
+                      }
+                    }}
+                    className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  >
+                    <option value="">To</option>
+                    {getToPlacesForCoach(draft.operator, draft.coachNumber).map((place) => (
+                      <option key={place} value={place}>{place}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    ref={setCellRef('new', 'toPlace')}
+                    value={draft.toPlace}
+                    placeholder="To"
+                    aria-label="New row to place"
+                    onChange={(event) => updateDraftInput('toPlace', event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        void commitDraftRow();
+                      }
+                    }}
+                    className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                  />
+                )}
+              </td>
+              <td className="p-0 border-r border-blue-300">
+                <input
+                  ref={setCellRef('new', 'tickets')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.tickets}
+                  aria-label="New row tickets"
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => updateDraftInput('tickets', event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="no-number-spinner w-full min-w-0 box-border h-full px-0.5 py-1 text-right font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+              <td className="p-0 border-r border-blue-300">
+                <input
+                  ref={setCellRef('new', 'totalTaka')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.totalTaka}
+                  aria-label="New row total taka"
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => updateDraft((current) => ({ ...current, totalTaka: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="no-number-spinner w-full min-w-0 box-border h-full px-1 py-1 text-right font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+              <td className="p-0 border-r border-blue-300">
+                <input
+                  ref={setCellRef('new', 'cashReceived')}
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={draft.cashReceived}
+                  aria-label="New row cash received"
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => updateDraft((current) => ({ ...current, cashReceived: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className="no-number-spinner w-full min-w-0 box-border h-full px-1 py-1 text-right font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                />
+              </td>
+              <td className="p-0 border-r border-blue-300">
+                <input
+                  ref={setCellRef('new', 'due')}
+                  type="number"
+                  value={draftDue}
+                  aria-label="New row due"
+                  readOnly
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitDraftRow();
+                    }
+                  }}
+                  className={`w-full min-w-0 box-border h-full px-1 py-1 text-right font-mono-num bg-transparent outline-none ${
+                    Number(draftDue) > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
+                  }`}
+                />
+              </td>
+              <td className="px-1 py-1 text-right font-mono-num text-blue-950 border-r border-blue-300 bg-blue-100/50">
+                {formatTaka(draftCommission)}
+              </td>
+              <td className="px-0.5 py-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => void commitDraftRow()}
+                  disabled={savingNew}
+                  title="Save row (Enter)"
+                  className="w-full px-0.5 py-1 text-[10px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer"
+                >
+                  Save
+                </button>
+              </td>
+            </tr>
+            {newestFirstSales.map((row, idx) => {
               const rowCoaches = getCoachesForOperator(
                 getRowFieldVal(row, 'operator'),
               );
@@ -1172,15 +1411,15 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                   key={row.id}
                   className="bg-[#F5F9FF] border-b border-blue-200 hover:bg-blue-50 h-10"
                 >
-                  <td className="px-2 py-1 text-center text-xs font-semibold text-blue-950 font-mono-num bg-blue-100/50 border-r border-blue-200">
-                    {idx + 1}
+                  <td className="px-0.5 py-1 text-center font-semibold text-blue-950 font-mono-num bg-blue-100/50 border-r border-blue-200">
+                    {visibleSales.length - idx}
                   </td>
 
-                  <td className="px-2.5 py-1 text-[13px] text-slate-900 border-r border-blue-200 whitespace-nowrap font-mono-num">
-                    {formatEntryDateDisplay(row.businessDate, row.entryDate)}
+                  <td className="px-1 py-1 text-slate-900 border-r border-blue-200 whitespace-nowrap font-mono-num">
+                    {formatEntryTimeDisplay(row.entryDate)}
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-slate-200 h-10">
                     <select
                       ref={setCellRef(row.id, 'operator')}
                       value={getRowFieldVal(row, 'operator')}
@@ -1195,13 +1434,13 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     >
                       {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
                     </select>
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-slate-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'passengerName')}
                       type="text"
@@ -1218,11 +1457,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           focusNextCol(row.id, 'passengerName');
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-slate-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'phoneNumber')}
                       type="tel"
@@ -1241,11 +1480,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           focusNextCol(row.id, 'phoneNumber');
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-slate-200 h-10">
                     <select
                       ref={setCellRef(row.id, 'coachNumber')}
                       value={getRowFieldVal(row, 'coachNumber')}
@@ -1260,7 +1499,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     >
                       <option value="">None</option>
                       {rowCoaches.map((coach) => <option key={coach} value={coach}>{coach}</option>)}
@@ -1272,7 +1511,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     </select>
                   </td>
 
-                  <td className="p-0 border-r border-blue-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-blue-200 h-10">
                     <ExcelDateCell
                       value={getRowFieldVal(row, 'travelDate')}
                       ariaLabel="Travel date"
@@ -1286,7 +1525,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                     />
                   </td>
 
-                  <td className="p-0 border-r border-slate-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-slate-200 h-10">
                     {hasRouteFares(getRowFieldVal(row, 'operator'), getRowFieldVal(row, 'coachNumber')) ? (
                       <select
                         ref={setCellRef(row.id, 'toPlace')}
@@ -1302,7 +1541,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                        className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                       >
                         <option value="">Select destination</option>
                         {getToPlacesForCoach(getRowFieldVal(row, 'operator'), getRowFieldVal(row, 'coachNumber')).map((place) => (
@@ -1334,12 +1573,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                        className="w-full min-w-0 box-border h-full truncate px-1 py-1 bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                       />
                     )}
                   </td>
 
-                  <td className="p-0 border-r border-blue-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'tickets')}
                       type="number"
@@ -1358,12 +1597,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="no-number-spinner w-full min-w-0 box-border h-full px-0.5 py-1 text-right font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-blue-200 h-10">
-                    <div className="px-1.5 py-0.5">
+                  <td className="p-0 overflow-hidden border-r border-blue-200 h-10">
+                    <div className="px-0.5">
                       <input
                         ref={setCellRef(row.id, 'totalTaka')}
                         type="number"
@@ -1382,12 +1621,12 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="no-number-spinner w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                        className="no-number-spinner w-full min-w-0 box-border px-0.5 py-1 text-right font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                       />
                     </div>
                   </td>
 
-                  <td className="p-0 border-r border-blue-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'cashReceived')}
                       type="number"
@@ -1406,11 +1645,11 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                      className="no-number-spinner w-full min-w-0 box-border h-full px-0.5 py-1 text-right font-mono-num bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
                     />
                   </td>
 
-                  <td className="p-0 border-r border-blue-200 h-10">
+                  <td className="p-0 overflow-hidden border-r border-blue-200 h-10">
                     <input
                       ref={setCellRef(row.id, 'due')}
                       type="number"
@@ -1425,23 +1664,23 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
                           void commitExistingRowAndMoveToNew(row);
                         }
                       }}
-                      className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
+                      className={`w-full min-w-0 box-border h-full px-0.5 py-1 text-right font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
                         liveDueNum > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
                       }`}
                     />
                   </td>
 
-                  <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-blue-950 font-medium border-r border-blue-200 bg-blue-100/40">
+                  <td className="overflow-hidden px-1 py-1 text-right font-mono-num text-blue-950 font-medium border-r border-blue-200 bg-blue-100/40 whitespace-nowrap">
                     {formatTaka(liveCommission)}
                   </td>
 
-                  <td className="px-1 py-1 text-center">
+                  <td className="px-0.5 py-1 text-center">
                     <button
                       type="button"
                       onClick={() => void onDeleteSale(row.id)}
                       title="Delete row"
                       aria-label="Delete row"
-                      className="p-1.5 text-slate-600 hover:text-red-600 rounded cursor-pointer"
+                      className="w-full h-full flex items-center justify-center text-slate-600 hover:text-red-600 rounded cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1450,244 +1689,6 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               );
             })}
 
-            {/* Always-ready empty entry row at the bottom */}
-            <tr className="bg-blue-100/55 border-b border-blue-300 h-11">
-              <td className="px-2 py-1 text-center text-xs font-bold text-blue-950 bg-blue-200/60 border-r border-blue-300">
-                +
-              </td>
-
-              <td className="px-2.5 py-1 text-[13px] text-blue-950/80 font-medium border-r border-blue-300 whitespace-nowrap font-mono-num">
-                {savingNew ? 'Saving...' : 'Auto'}
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                <select
-                  ref={setCellRef('new', 'operator')}
-                  value={draft.operator}
-                  aria-label="New row operator"
-                  onChange={(event) => updateDraftOperator(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                >
-                  <option value="">Operator</option>
-                  {operatorNames.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
-                </select>
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                <input
-                  ref={setCellRef('new', 'passengerName')}
-                  type="text"
-                  value={draft.passengerName}
-                  aria-label="New row passenger name"
-                  onChange={(event) => updateDraft((current) => ({ ...current, passengerName: event.target.value }))}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      focusNextCol('new', 'passengerName');
-                    }
-                  }}
-                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                />
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                <input
-                  ref={setCellRef('new', 'phoneNumber')}
-                  type="tel"
-                  inputMode="numeric"
-                  value={draft.phoneNumber}
-                  aria-label="New row phone number"
-                  onChange={(event) => updateDraft((current) => ({
-                    ...current,
-                    phoneNumber: event.target.value.replace(/\D/g, ''),
-                  }))}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      focusNextCol('new', 'phoneNumber');
-                    }
-                  }}
-                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                />
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                <select
-                  ref={setCellRef('new', 'coachNumber')}
-                  value={draft.coachNumber}
-                  aria-label="New row coach number"
-                  onChange={(e) => updateDraftCoach(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                >
-                  <option value="">Coach</option>
-                  {getCoachesForOperator(draft.operator).map((coach) => (
-                    <option key={coach} value={coach}>{coach}</option>
-                  ))}
-                  {draft.coachNumber && !getCoachesForOperator(draft.operator).includes(draft.coachNumber) && (
-                    <option value={draft.coachNumber}>{draft.coachNumber}</option>
-                  )}
-                </select>
-              </td>
-
-              <td className="p-0 border-r border-blue-300 h-11">
-                <ExcelDateCell
-                  value={draft.travelDate}
-                  ariaLabel="New row travel date"
-                  inputRef={setCellRef('new', 'travelDate')}
-                  onChange={(val) => updateDraft((d) => ({ ...d, travelDate: val }))}
-                  onEnterRow={() => void commitDraftRow()}
-                />
-              </td>
-
-              <td className="p-0 border-r border-slate-300 h-11">
-                {hasRouteFares(draft.operator, draft.coachNumber) ? (
-                  <select
-                    ref={setCellRef('new', 'toPlace')}
-                    value={draft.toPlace}
-                    aria-label="New row to place"
-                    onChange={(e) => updateDraftInput('toPlace', e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void commitDraftRow();
-                      }
-                    }}
-                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                  >
-                    <option value="">To</option>
-                    {getToPlacesForCoach(draft.operator, draft.coachNumber).map((place) => (
-                      <option key={place} value={place}>{place}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    ref={setCellRef('new', 'toPlace')}
-                    type="text"
-                    value={draft.toPlace}
-                    placeholder="To"
-                    aria-label="New row to place"
-                    onChange={(e) => updateDraftInput('toPlace', e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void commitDraftRow();
-                      }
-                    }}
-                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                  />
-                )}
-              </td>
-
-              <td className="p-0 border-r border-blue-300 h-11">
-                <input
-                  ref={setCellRef('new', 'tickets')}
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={draft.tickets}
-                  aria-label="New row tickets"
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => updateDraftInput('tickets', e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                />
-              </td>
-
-              <td className="p-0 border-r border-blue-300 h-11">
-                <div className="px-1.5 py-0.5">
-                  <input
-                    ref={setCellRef('new', 'totalTaka')}
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={draft.totalTaka}
-                    aria-label="New row total taka"
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => updateDraft((d) => ({ ...d, totalTaka: e.target.value }))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void commitDraftRow();
-                      }
-                    }}
-                    className="no-number-spinner w-full px-1 py-0.5 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                  />
-                </div>
-              </td>
-
-              <td className="p-0 border-r border-blue-300 h-11">
-                <input
-                  ref={setCellRef('new', 'cashReceived')}
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={draft.cashReceived}
-                  aria-label="New row cash received"
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => updateDraft((d) => ({ ...d, cashReceived: e.target.value }))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className="no-number-spinner w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                />
-              </td>
-
-              <td className="p-0 border-r border-blue-300 h-11">
-                <input
-                  ref={setCellRef('new', 'due')}
-                  type="number"
-                  value={draftDue}
-                  aria-label="New row due"
-                  onFocus={(e) => e.currentTarget.select()}
-                  readOnly
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void commitDraftRow();
-                    }
-                  }}
-                  className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-blue-600 ${
-                    Number(draftDue) > 0 ? 'text-red-700 font-semibold' : 'text-slate-950'
-                  }`}
-                />
-              </td>
-
-              <td className="px-2.5 py-1 text-right text-[14px] font-mono-num text-blue-950 font-medium border-r border-blue-300 bg-blue-100/50">
-                {formatTaka(draftCommission)}
-              </td>
-
-              <td className="px-1 py-1 text-center">
-                <button
-                  type="button"
-                  onClick={() => void commitDraftRow()}
-                  disabled={savingNew}
-                  title="Save row (Enter)"
-                  className="px-2.5 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer"
-                >
-                  Save
-                </button>
-              </td>
-            </tr>
           </tbody>
         </table>
       </div>

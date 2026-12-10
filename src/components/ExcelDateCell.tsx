@@ -24,6 +24,7 @@ export const ExcelDateCell: React.FC<ExcelDateCellProps> = ({
     value={value}
     ariaLabel={ariaLabel}
     mobileLarge={mobileLarge}
+    showHint={false}
     inputRef={inputRef}
     onChange={onChange}
     onBlurCommit={onBlurCommit}

@@ -449,16 +449,24 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
 
       {/* Desktop Excel Table Layout (Preserved) */}
       <div className="hidden md:block">
-        <div className="overflow-x-auto excel-grid-scroll bg-[#FAF5FF]">
-          <table className="w-full border-collapse text-left min-w-[720px]">
+        <div className="bg-[#FAF5FF]">
+          <table className="w-full table-fixed border-collapse text-left">
+            <colgroup>
+              <col style={{ width: '4%' }} />
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '24%' }} />
+              <col style={{ width: '34%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '5%' }} />
+            </colgroup>
             <thead>
-              <tr className="bg-purple-200 border-b border-purple-400 text-[13px] font-semibold text-purple-950">
-                <th className="w-10 px-2 py-2 text-center border-r border-purple-300">#</th>
-                <th className="w-44 px-2.5 py-2 border-r border-purple-300 whitespace-nowrap">Type</th>
-                <th className="w-56 px-2.5 py-2 border-r border-purple-300 whitespace-nowrap">Paid to / Person name</th>
-                <th className="px-2.5 py-2 border-r border-purple-300 whitespace-nowrap">Reason / Note</th>
-                <th className="w-36 px-2.5 py-2 text-right border-r border-purple-300 whitespace-nowrap">Amount (৳)</th>
-                <th className="w-12 px-2 py-2 text-center" aria-label="Actions"></th>
+              <tr className="bg-purple-200 border-b border-purple-400 text-xs font-semibold leading-tight text-purple-950">
+                <th className="px-1 py-1 text-center border-r border-purple-300">#</th>
+                <th className="px-1 py-1 border-r border-purple-300">Type</th>
+                <th className="px-1 py-1 border-r border-purple-300">Paid to / Person</th>
+                <th className="px-1 py-1 border-r border-purple-300">Reason / Note</th>
+                <th className="px-1 py-1 text-right border-r border-purple-300">Amount (৳)</th>
+                <th className="px-1 py-1 text-center" aria-label="Actions"></th>
               </tr>
             </thead>
             <tbody>
@@ -485,7 +493,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className={`w-full h-full px-2 py-1 text-[13px] bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600 ${
+                        className={`w-full min-w-0 box-border h-full px-1 py-1 text-xs bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600 ${
                           typeVal === 'taken' ? 'text-emerald-800 font-semibold' : 'text-slate-950'
                         }`}
                       >
@@ -510,7 +518,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                        className="w-full min-w-0 box-border h-full truncate px-1 py-1 text-xs bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                       />
                     </td>
 
@@ -529,7 +537,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                        className="w-full min-w-0 box-border h-full truncate px-1 py-1 text-xs bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                       />
                     </td>
 
@@ -549,7 +557,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                             void commitExistingRowAndMoveToNew(row);
                           }
                         }}
-                        className={`w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600 ${
+                        className={`w-full min-w-0 box-border h-full px-1 py-1 text-right text-xs font-mono-num bg-transparent outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600 ${
                           typeVal === 'taken' ? 'text-emerald-800 font-semibold' : 'text-slate-950'
                         }`}
                       />
@@ -593,7 +601,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                         void commitDraft();
                       }
                     }}
-                    className="w-full h-full px-2 py-1 text-[13px] bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                    className="w-full min-w-0 box-border h-full px-1 py-1 text-xs bg-transparent text-slate-950 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                   >
                     <option value="expense">Expense (Cash Out)</option>
                     <option value="given">Given to Person (Out)</option>
@@ -615,7 +623,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                         void commitDraft();
                       }
                     }}
-                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                    className="w-full min-w-0 box-border h-full truncate px-1 py-1 text-xs bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                   />
                 </td>
 
@@ -633,7 +641,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                         void commitDraft();
                       }
                     }}
-                    className="w-full h-full px-2.5 py-1 text-[14px] bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                    className="w-full min-w-0 box-border h-full truncate px-1 py-1 text-xs bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                   />
                 </td>
 
@@ -653,7 +661,7 @@ export const ExpensesGrid: React.FC<ExpensesGridProps> = ({
                         void commitDraft();
                       }
                     }}
-                    className="w-full h-full px-2.5 py-1 text-right text-[14px] font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
+                    className="w-full min-w-0 box-border h-full px-1 py-1 text-right text-xs font-mono-num bg-transparent text-slate-950 placeholder:text-slate-600 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-purple-600"
                   />
                 </td>
 

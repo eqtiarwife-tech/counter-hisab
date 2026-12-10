@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluateTicketFrame, extractTicketValues } from './ticketScan';
+import {
+  detectTicketOperator,
+  evaluateTicketFrame,
+  extractTicketValues,
+} from './ticketScan';
 
 test('votes across repeated stubs, ignores issue date, and matches operator from saved coach', () => {
   const stub = [
@@ -127,6 +131,86 @@ test('preserves a printed due amount when total fare is absent', () => {
   assert.equal(result.totalTaka, '');
   assert.equal(result.due, '300');
   assert.equal(result.paymentMode, 'due');
+});
+
+test('reads Due and calculates Cash received, and defaults to fully paid when Due is absent', () => {
+  const withDue = extractTicketValues(
+    'Coach: 225lak\nSeats: A3\nJourney Date: 25 Dec 2026\nTo: Mirpur\nTotal Fare: 650',
+    {},
+    { totalFare: ['650'], due: ['350'] },
+  );
+  assert.equal(withDue.cashReceived, '300');
+  assert.equal(withDue.due, '350');
+
+  const withoutDue = extractTicketValues('Total Fare: 650', {});
+  assert.equal(withoutDue.cashReceived, '650');
+  assert.equal(withoutDue.due, '0');
+});
+
+test('leaves an unclear or impossible Due amount blank for manual entry', () => {
+  const unclear = extractTicketValues(
+    'Total Fare: 650',
+    {},
+    { totalFare: ['650'], dueUnclear: true },
+  );
+  assert.equal(unclear.cashReceived, '');
+  assert.equal(unclear.due, '');
+
+  const impossible = extractTicketValues(
+    'Total Fare: 650',
+    {},
+    { totalFare: ['650'], due: ['900'] },
+  );
+  assert.equal(impossible.cashReceived, '');
+  assert.equal(impossible.due, '');
+});
+
+test('detects supported ticket companies from color profile and English field labels', () => {
+  const companies = [
+    {
+      text: 'Seat Fare Total Fare To: Sonapur',
+      colors: {
+        blueBandRatio: 0.02,
+        lightBlueRatio: 0.01,
+        whiteBackgroundRatio: 0.75,
+        orangeTopRatio: 0,
+      },
+      expected: 'Lal Sabuj',
+    },
+    {
+      text: 'PNR Serial No To: Mirpur',
+      colors: {
+        blueBandRatio: 0.7,
+        lightBlueRatio: 0.03,
+        whiteBackgroundRatio: 0.1,
+        orangeTopRatio: 0.02,
+      },
+      expected: 'Ena',
+    },
+    {
+      text: 'Ticket# Coach No Journey Date To: Chittagong',
+      colors: {
+        blueBandRatio: 0.05,
+        lightBlueRatio: 0.55,
+        whiteBackgroundRatio: 0.05,
+        orangeTopRatio: 0,
+      },
+      expected: 'Imperial',
+    },
+  ] as const;
+
+  companies.forEach(({ text, colors, expected }) => {
+    assert.equal(detectTicketOperator(text, colors), expected);
+  });
+  assert.equal(
+    detectTicketOperator('Seat Fare Total Fare', {
+      blueBandRatio: 0.02,
+      lightBlueRatio: 0.01,
+      whiteBackgroundRatio: 0.75,
+      orangeTopRatio: 0,
+    }),
+    '',
+  );
 });
 
 test('does not invent a year for incomplete dates', () => {

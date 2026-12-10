@@ -20,7 +20,7 @@ export const CalendarDateField: React.FC<CalendarDateFieldProps> = ({
   mobileLarge = false,
   inputRef,
   inputClassName = '',
-  showHint = true,
+  showHint = false,
   ariaInvalid,
   onChange,
   onBlurCommit,
@@ -102,7 +102,7 @@ export const CalendarDateField: React.FC<CalendarDateFieldProps> = ({
         className={`${mobileLarge
           ? 'w-full min-h-[38px] px-3 py-1 text-base font-semibold'
           : 'w-full min-h-[30px] px-2 py-1 text-[13px]'
-        } font-mono-num bg-transparent text-slate-950 placeholder:text-slate-500 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-emerald-700 ${inputClassName}`}
+        } box-border min-w-0 font-mono-num bg-transparent text-slate-950 placeholder:text-slate-500 outline-none focus:bg-white/80 focus:ring-2 focus:ring-inset focus:ring-emerald-700 ${inputClassName}`}
       />
       {showHint && (
         <span className="px-1 text-[9px] leading-[11px] text-slate-500 whitespace-nowrap">
