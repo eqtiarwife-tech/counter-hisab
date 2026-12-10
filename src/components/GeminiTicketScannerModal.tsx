@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, ImagePlus, X } from 'lucide-react';
+import { Camera, ImagePlus, Mic, X } from 'lucide-react';
 import { parseDmyToYyyyMmDd } from '../lib/businessDay';
 import {
   getMissingTicketFields,
@@ -29,7 +29,7 @@ interface GeminiTicketResult {
 
 const GEMINI_API_KEY_STORAGE = 'counterHisabGeminiApiKey';
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_PROMPT = 'Read the whole bus ticket photo, including Bengali text and any handwritten red number. Check the company logo and English words. Return JSON only with exactly these fields: company, passenger_name, phone, coach_number, journey_date, destination, ticket_count, total_fare, due. Use empty strings for unreadable fields. Use due as an empty string only when no Due is written; use "unclear" if Due is written but its number cannot be read. Use numbers for ticket_count, total_fare, and due when legible.';
+const GEMINI_PROMPT = 'Read the entire bus ticket from top to bottom, including Bengali text, all printed details, and any handwritten red number. Check the company logo and English words. Return JSON only with exactly these fields: company, passenger_name, phone, coach_number, journey_date, destination, ticket_count, total_fare, due. Use empty strings for unreadable fields. Use due as an empty string only when no Due is written; use "unclear" if Due is written but its number cannot be read. Use numbers for ticket_count, total_fare, and due when legible.';
 
 const TICKET_RESULT_FIELDS = [
   'company',
@@ -68,17 +68,201 @@ const months: Record<string, string> = {
   november: '11',
   dec: '12',
   december: '12',
+  জানুয়ারি: '01',
+  জানুয়ারি: '01',
+  ফেব্রুয়ারি: '02',
+  ফেব্রুয়ারি: '02',
+  মার্চ: '03',
+  এপ্রিল: '04',
+  মে: '05',
+  জুন: '06',
+  জুলাই: '07',
+  আগস্ট: '08',
+  সেপ্টেম্বর: '09',
+  অক্টোবর: '10',
+  নভেম্বর: '11',
+  ডিসেম্বর: '12',
 };
 
 const normalizeDigits = (value: string): string => value
   .replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
   .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
 
+interface SpeechRecognitionResultLike {
+  readonly 0: { readonly transcript: string };
+}
+
+interface SpeechRecognitionEventLike {
+  readonly results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionErrorLike {
+  readonly error: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+type SpeechWindow = Window & {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+};
+
+type GrayFrame = Uint8Array;
+
+const VOICE_LABELS = [
+  'passenger name', 'operator', 'company', 'coach number', 'coach no', 'coach',
+  'amount', 'total fare', 'fare', 'destination', 'journey date', 'travel date',
+  'ticket count', 'tickets', 'phone number', 'phone', 'mobile number', 'mobile',
+  'যাত্রীর নাম', 'যাত্রী', 'নাম', 'অপারেটর', 'কোম্পানি', 'কোচ নম্বর', 'কোচ নাম্বার',
+  'কোচ', 'ভাড়া', 'ভাড়া', 'মোট ভাড়া', 'গন্তব্য', 'যাত্রার তারিখ', 'তারিখ',
+  'টিকিট সংখ্যা', 'টিকেট সংখ্যা', 'টিকিট', 'ফোন নম্বর', 'মোবাইল নম্বর',
+];
+
+const VOICE_OPERATOR_ALIASES: Record<string, string[]> = {
+  ena: ['এনা'],
+  lalsabuj: ['লালসবুজ', 'লাল সবুজ'],
+  imperial: ['ইম্পেরিয়াল', 'ইম্পেরিয়াল'],
+};
+
+const BANGLA_NUMBER_WORDS: Record<string, number> = {
+  শূন্য: 0, এক: 1, দুই: 2, দু: 2, তিন: 3, চার: 4, পাঁচ: 5, ছয়: 6, ছয়: 6,
+  সাত: 7, আট: 8, নয়: 9, নয়: 9, দশ: 10, এগারো: 11, বারো: 12, তেরো: 13,
+  চৌদ্দ: 14, পনেরো: 15, ষোল: 16, সতেরো: 17, আঠারো: 18, উনিশ: 19,
+  বিশ: 20, ত্রিশ: 30, চল্লিশ: 40, পঞ্চাশ: 50, ষাট: 60, সত্তর: 70,
+  আশি: 80, নব্বই: 90, শত: 100, শো: 100, হাজার: 1000,
+};
+
+const parseSpokenNumber = (raw: string): string => {
+  const value = normalizeDigits(raw)
+    .replace(/,/g, '')
+    .replace(/\s*(?:টাকা|taka)$/i, '')
+    .trim();
+  const numeric = /(?:^|\s)(\d+(?:\.\d+)?)(?:\s|$)/.exec(value);
+  if (numeric) return normalizeNumber(numeric[1]);
+
+  const tokens = value.split(/\s+/).map((token) =>
+    token.replace(/(?:টি|টা|জন|খানা|নম্বর)$/u, ''),
+  ).filter(Boolean);
+  let total = 0;
+  let current = 0;
+  let found = false;
+  for (const token of tokens) {
+    const number = BANGLA_NUMBER_WORDS[token];
+    if (number === undefined) return '';
+    found = true;
+    if (number === 100 || number === 1000) {
+      current = (current || 1) * number;
+      if (number === 1000) {
+        total += current;
+        current = 0;
+      }
+    } else {
+      current += number;
+    }
+  }
+  return found ? String(total + current) : '';
+};
+
+const getVoiceField = (transcript: string, fieldLabels: string[]): string => {
+  const lowerTranscript = transcript.toLocaleLowerCase();
+  const matches = fieldLabels.flatMap((label) => {
+    const index = lowerTranscript.indexOf(label.toLocaleLowerCase());
+    return index < 0 ? [] : [{ index, end: index + label.length }];
+  }).sort((a, b) => a.index - b.index || b.end - a.end);
+  const match = matches[0];
+  if (!match) return '';
+  const nextLabel = VOICE_LABELS.flatMap((label) => {
+    const index = lowerTranscript.indexOf(label.toLocaleLowerCase(), match.end);
+    return index < 0 ? [] : [index];
+  }).sort((a, b) => a - b)[0];
+  return transcript.slice(match.end, nextLabel ?? transcript.length)
+    .replace(/^[\s:：,،\-]+|[\s,،।;]+$/g, '')
+    .trim();
+};
+
+const parseBanglaVoiceEntry = (
+  transcript: string,
+  operators: BusOperator[],
+): Partial<TicketScanValues> => {
+  const normalizedTranscript = normalizeDigits(transcript);
+  const compactTranscript = normalizedTranscript.toLocaleLowerCase().replace(/[\s.,!?।:;/-]+/g, '');
+  const operator = operators.find((item) => {
+    const compactName = item.name.toLocaleLowerCase().replace(/[\s.,!?।:;/-]+/g, '');
+    return compactName && compactTranscript.includes(compactName);
+  }) ?? operators.find((item) => {
+    const compactName = item.name.toLocaleLowerCase().replace(/[^a-z]+/g, '');
+    const alias = Object.entries(VOICE_OPERATOR_ALIASES)
+      .find(([key]) => compactName.startsWith(key))?.[1];
+    return alias?.some((name) => compactTranscript.includes(name.replace(/\s/g, '')));
+  });
+  const operatorText = getVoiceField(transcript, ['operator', 'অপারেটর', 'company', 'কোম্পানি']);
+  const selectedOperator = operator ?? operators.find((item) =>
+    operatorText && item.name.toLocaleLowerCase() === operatorText.toLocaleLowerCase(),
+  );
+  const coachText = getVoiceField(transcript, [
+    'coach number', 'coach no', 'coach', 'কোচ নম্বর', 'কোচ নাম্বার', 'কোচ',
+  ]);
+  const amountText = getVoiceField(transcript, [
+    'total fare', 'amount', 'fare', 'ভাড়া', 'ভাড়া', 'মোট ভাড়া',
+  ]);
+  const amountWithUnit = /([^,،।;]+?)\s*(?:টাকা|taka)/i.exec(normalizedTranscript)?.[1] ?? '';
+  const amountValue = parseSpokenNumber(amountText || amountWithUnit);
+  const dateText = getVoiceField(transcript, ['journey date', 'travel date', 'যাত্রার তারিখ', 'তারিখ']);
+  const ticketText = getVoiceField(transcript, [
+    'ticket count', 'tickets', 'টিকিট সংখ্যা', 'টিকেট সংখ্যা', 'টিকিট',
+  ]);
+  const phoneText = getVoiceField(transcript, [
+    'phone number', 'mobile number', 'phone', 'mobile', 'ফোন নম্বর', 'মোবাইল নম্বর',
+  ]);
+  const destination = getVoiceField(transcript, ['destination', 'গন্তব্য']);
+  const passengerName = getVoiceField(transcript, [
+    'passenger name', 'যাত্রীর নাম', 'যাত্রী', 'নাম',
+  ]);
+  const date = parseTicketDate(dateText);
+
+  return {
+    operator: selectedOperator?.name ?? '',
+    operatorWarning: selectedOperator ? '' : 'Select the bus operator.',
+    passengerName,
+    phoneNumber: normalizeDigits(phoneText).replace(/\D/g, ''),
+    coachNumber: parseSpokenNumber(coachText) || coachText,
+    travelDate: date,
+    dateNeedsConfirmation: Boolean(dateText) && !date,
+    toPlace: destination,
+    tickets: parseSpokenNumber(ticketText),
+    totalTaka: amountValue,
+    cashReceived: '',
+    due: '',
+    dueUnclear: false,
+    paymentMode: '',
+  };
+};
+
+const frameDifference = (first: GrayFrame, second: GrayFrame): number => {
+  if (first.length !== second.length || first.length === 0) return Number.POSITIVE_INFINITY;
+  let difference = 0;
+  for (let index = 0; index < first.length; index += 1) {
+    difference += Math.abs(first[index] - second[index]);
+  }
+  return difference / first.length;
+};
+
 const parseTicketDate = (value: string): string => {
   const clean = normalizeDigits(value.trim());
   const parsed = parseDmyToYyyyMmDd(clean);
   if (parsed) return parsed;
-  const monthDate = /^(\d{1,2})[\s-]+([a-z]+)[,\s-]+(\d{2,4})$/i.exec(clean);
+  const monthDate = /^(\d{1,2})[\s-]+([a-z\u0980-\u09ff]+)[,\s-]+(\d{2,4})$/i.exec(clean);
   if (!monthDate) return '';
   const month = months[monthDate[2].toLowerCase()];
   if (!month) return '';
@@ -347,10 +531,21 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   const fileRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const addStartedRef = useRef(false);
+  const resultReadyRef = useRef(false);
+  const scanInProgressRef = useRef(false);
+  const latestFrameRef = useRef<GrayFrame | null>(null);
+  const baselineFrameRef = useRef<GrayFrame | null>(null);
+  const lockedFrameRef = useRef<GrayFrame | null>(null);
+  const autoScanLockedRef = useRef(false);
+  const photoLoadInProgressRef = useRef(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceResultHandledRef = useRef(false);
+  const scanImageRef = useRef<(image: string) => Promise<void>>(async () => undefined);
   const fallbackTimerRef = useRef<number | null>(null);
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const [reading, setReading] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
   const [scanError, setScanError] = useState('');
   const [form, setForm] = useState<TicketScanValues | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(
@@ -373,7 +568,16 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
     setScanError('');
     setForm(null);
     setReading(false);
+    setVoiceListening(false);
     addStartedRef.current = false;
+    resultReadyRef.current = false;
+    scanInProgressRef.current = false;
+    latestFrameRef.current = null;
+    baselineFrameRef.current = null;
+    lockedFrameRef.current = null;
+    autoScanLockedRef.current = false;
+    photoLoadInProgressRef.current = false;
+    voiceResultHandledRef.current = false;
     primeGeminiScanAudio();
 
     let savedKey = '';
@@ -393,6 +597,9 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
       }, 1000);
       return () => {
         active = false;
+        const recognition = recognitionRef.current;
+        recognitionRef.current = null;
+        if (recognition) recognition.stop();
         if (fallbackTimerRef.current !== null) {
           window.clearTimeout(fallbackTimerRef.current);
           fallbackTimerRef.current = null;
@@ -432,6 +639,9 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
     void startCamera();
     return () => {
       active = false;
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (recognition) recognition.stop();
       if (fallbackTimerRef.current !== null) {
         window.clearTimeout(fallbackTimerRef.current);
         fallbackTimerRef.current = null;
@@ -455,13 +665,22 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   };
 
   const scanImage = async (image: string) => {
-    if (reading) return;
+    if (scanInProgressRef.current) return;
+    scanInProgressRef.current = true;
+    if (recognitionRef.current) {
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition.stop();
+      setVoiceListening(false);
+    }
+    resultReadyRef.current = false;
+    setForm(null);
     setReading(true);
     setScanError('');
-    stopCamera();
     try {
       const result = await requestGemini(image);
       const values = makeTicketValues(result, operators);
+      resultReadyRef.current = true;
       setForm(values);
       if (getMissingFields(values).length > 0) {
         void playGeminiSound(false).catch((error: unknown) => {
@@ -476,13 +695,94 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
           : 'Gemini could not read this ticket.';
       fallbackToNormalScanner(message);
     } finally {
+      scanInProgressRef.current = false;
       setReading(false);
     }
   };
+  scanImageRef.current = scanImage;
+
+  useEffect(() => {
+    if (!open || !cameraReady || reading || voiceListening || form) return undefined;
+    const canvas = document.createElement('canvas');
+    canvas.width = 48;
+    canvas.height = 60;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return undefined;
+
+    let stableFrames = 0;
+    let removedFrames = 0;
+    const timerId = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const frame = new Uint8Array(canvas.width * canvas.height);
+      for (let index = 0; index < frame.length; index += 1) {
+        const pixelIndex = index * 4;
+        frame[index] = (pixels[pixelIndex] * 3 + pixels[pixelIndex + 1] * 6 + pixels[pixelIndex + 2]) / 10;
+      }
+
+      const previousFrame = latestFrameRef.current;
+      const baselineFrame = baselineFrameRef.current;
+      latestFrameRef.current = frame;
+      if (!baselineFrame) {
+        baselineFrameRef.current = frame;
+        return;
+      }
+
+      if (autoScanLockedRef.current) {
+        const lockedFrame = lockedFrameRef.current;
+        if (
+          lockedFrame &&
+          frameDifference(frame, baselineFrameRef.current ?? lockedFrame) < 9
+        ) {
+          removedFrames += 1;
+          if (removedFrames >= 3) {
+            autoScanLockedRef.current = false;
+            lockedFrameRef.current = null;
+            baselineFrameRef.current = frame;
+            stableFrames = 0;
+            removedFrames = 0;
+          }
+        } else {
+          removedFrames = 0;
+        }
+        return;
+      }
+
+      const changedFromBaseline = frameDifference(frame, baselineFrame) > 11;
+      const stable = previousFrame !== null && frameDifference(frame, previousFrame) < 7;
+      if (changedFromBaseline && stable) {
+        stableFrames += 1;
+      } else {
+        stableFrames = 0;
+        if (!changedFromBaseline) baselineFrameRef.current = frame;
+      }
+
+      if (stableFrames >= 2 && !scanInProgressRef.current) {
+        autoScanLockedRef.current = true;
+        lockedFrameRef.current = frame;
+        removedFrames = 0;
+        stableFrames = 0;
+        try {
+          void scanImageRef.current(compressImage(video));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'The ticket photo could not be prepared.';
+          fallbackToNormalScanner(message);
+        }
+      }
+    }, 250);
+
+    return () => window.clearInterval(timerId);
+  }, [cameraReady, form, open, reading, voiceListening]);
 
   const capturePhoto = () => {
-    if (!videoRef.current) return;
+    if (!videoRef.current || scanInProgressRef.current || photoLoadInProgressRef.current) return;
     try {
+      if (latestFrameRef.current) {
+        autoScanLockedRef.current = true;
+        lockedFrameRef.current = latestFrameRef.current;
+      }
       void scanImage(compressImage(videoRef.current));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The ticket photo could not be prepared.';
@@ -491,13 +791,19 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   };
 
   const choosePhoto = (file: File | undefined) => {
-    if (!file || reading) return;
+    if (!file || scanInProgressRef.current || photoLoadInProgressRef.current) return;
+    if (latestFrameRef.current) {
+      autoScanLockedRef.current = true;
+      lockedFrameRef.current = latestFrameRef.current;
+    }
     if (!/^image\//i.test(file.type)) {
       fallbackToNormalScanner('The selected file is not an image.');
       return;
     }
+    photoLoadInProgressRef.current = true;
     const image = new Image();
     image.onload = () => {
+      photoLoadInProgressRef.current = false;
       try {
         void scanImage(compressImage(image));
       } catch (error) {
@@ -505,15 +811,95 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
         fallbackToNormalScanner(message);
       }
     };
-    image.onerror = () => fallbackToNormalScanner('The selected ticket photo could not be opened.');
+    image.onerror = () => {
+      photoLoadInProgressRef.current = false;
+      fallbackToNormalScanner('The selected ticket photo could not be opened.');
+    };
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') image.src = reader.result;
-      else fallbackToNormalScanner('The selected ticket photo could not be opened.');
+      else {
+        photoLoadInProgressRef.current = false;
+        fallbackToNormalScanner('The selected ticket photo could not be opened.');
+      }
     };
-    reader.onerror = () => fallbackToNormalScanner('The selected ticket photo could not be opened.');
+    reader.onerror = () => {
+      photoLoadInProgressRef.current = false;
+      fallbackToNormalScanner('The selected ticket photo could not be opened.');
+    };
     reader.readAsDataURL(file);
     if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const startVoiceEntry = () => {
+    if (scanInProgressRef.current || photoLoadInProgressRef.current) return;
+    if (voiceListening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const speechWindow = window as SpeechWindow;
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setScanError('Bangla voice input is not supported by this browser.');
+      return;
+    }
+
+    const recognition = new Recognition();
+    recognition.lang = 'bn-BD';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    voiceResultHandledRef.current = false;
+    recognition.onresult = (event) => {
+      if (voiceResultHandledRef.current || recognitionRef.current !== recognition) return;
+      voiceResultHandledRef.current = true;
+      const transcript = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      if (!transcript) {
+        setScanError('No speech was recognized. Tap the microphone and try again.');
+        return;
+      }
+      const values = makeTicketValues({
+        company: '',
+        passenger_name: '',
+        phone: '',
+        coach_number: '',
+        journey_date: '',
+        destination: '',
+        ticket_count: '',
+        total_fare: '',
+        due: '',
+      }, operators);
+      Object.assign(values, parseBanglaVoiceEntry(transcript, operators));
+      resultReadyRef.current = true;
+      addStartedRef.current = false;
+      setScanError('');
+      setForm(values);
+    };
+    recognition.onerror = (event) => {
+      const messages: Record<string, string> = {
+        'not-allowed': 'Microphone access was blocked. Allow microphone access and try again.',
+        'no-speech': 'No speech was recognized. Tap the microphone and try again.',
+        network: 'Voice recognition needs an internet connection.',
+      };
+      setScanError(messages[event.error] || 'Bangla voice input could not be completed.');
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+        setVoiceListening(false);
+      }
+    };
+    recognitionRef.current = recognition;
+    setForm(null);
+    resultReadyRef.current = false;
+    setScanError('');
+    setVoiceListening(true);
+    try {
+      recognition.start();
+    } catch (error) {
+      recognitionRef.current = null;
+      setVoiceListening(false);
+      setScanError(error instanceof Error ? error.message : 'The microphone could not be started.');
+    }
   };
 
   const updateForm = (field: keyof TicketScanValues, value: string) => {
@@ -570,7 +956,14 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
   const missingFields = form ? getMissingFields(form) : [];
 
   useEffect(() => {
-    if (!open || !form || reading || missingFields.length > 0 || addStartedRef.current) return;
+    if (
+      !open ||
+      !form ||
+      !resultReadyRef.current ||
+      reading ||
+      missingFields.length > 0 ||
+      addStartedRef.current
+    ) return;
     addStartedRef.current = true;
     const values: TicketScanValues = {
       ...form,
@@ -581,24 +974,28 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
       cashReceived: form.cashReceived.trim(),
       due: form.due.trim(),
     };
-    void onAutoAdd(values).then(async () => {
+    void onAutoAdd(values).then(() => {
+      resultReadyRef.current = false;
+      addStartedRef.current = false;
+      setForm(null);
+      setScanError('');
       if (soundEnabled) {
-        await playGeminiSound(true);
+        void playGeminiSound(true).catch((error: unknown) => {
+          console.error('Could not play Gemini success sound:', error);
+        });
         if (
           typeof window.speechSynthesis !== 'undefined' &&
           typeof window.SpeechSynthesisUtterance === 'function'
         ) {
           window.speechSynthesis.speak(new window.SpeechSynthesisUtterance(
-            `Entry done. ${values.passengerName}. ${values.totalTaka} taka.`,
+            `${values.passengerName}, coach ${values.coachNumber}, ${values.totalTaka} taka.`,
           ));
         }
       }
-      onClose();
     }).catch((error: unknown) => {
-      addStartedRef.current = false;
       setScanError(error instanceof Error ? `Could not add this entry. ${error.message}` : 'Could not add this entry.');
     });
-  }, [form, missingFields.length, onAutoAdd, onClose, open, reading, soundEnabled]);
+  }, [form, missingFields.length, onAutoAdd, open, reading, soundEnabled]);
 
   if (!open) return null;
 
@@ -688,7 +1085,7 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
 
         {!form ? (
           <div className="p-4 space-y-4">
-            <p className="text-sm text-slate-600">Keep the whole ticket in view, then capture it for Gemini to read.</p>
+            <p className="text-sm text-slate-600">Keep the whole ticket in view for automatic scanning, or capture it manually.</p>
             <div className="relative overflow-hidden rounded-xl bg-black aspect-[4/5] max-h-[58vh]">
               <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-contain" />
             </div>
@@ -712,6 +1109,25 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
               <ImagePlus className="w-5 h-5" />
               Choose ticket photo
             </button>
+            <button
+              type="button"
+              onClick={startVoiceEntry}
+              disabled={reading}
+              aria-pressed={voiceListening}
+              className={`w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl border font-bold disabled:opacity-60 ${
+                voiceListening
+                  ? 'border-red-700 bg-red-50 text-red-800'
+                  : 'border-indigo-700 bg-white text-indigo-800 hover:bg-indigo-50'
+              }`}
+            >
+              <Mic className="w-5 h-5" />
+              {voiceListening ? 'Listening in Bangla…' : 'Speak ticket details'}
+            </button>
+            {voiceListening && (
+              <p role="status" className="text-center text-sm text-slate-600">
+                Say operator, passenger name, coach, amount, destination, date, ticket count, and phone number.
+              </p>
+            )}
             <input
               ref={fileRef}
               type="file"
@@ -726,7 +1142,7 @@ export const GeminiTicketScannerModal: React.FC<GeminiTicketScannerModalProps> =
           </div>
         ) : (
           <div className="p-4 space-y-4">
-            <p className="text-sm font-semibold text-slate-800">Fill only the details Gemini could not read.</p>
+            <p className="text-sm font-semibold text-slate-800">Fill any details that could not be read.</p>
             {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {missingFields.map((field) => renderMissingField(field))}
