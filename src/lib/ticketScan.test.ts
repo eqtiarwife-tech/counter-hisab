@@ -4,9 +4,10 @@ import {
   detectTicketOperator,
   evaluateTicketFrame,
   extractTicketValues,
+  getMissingTicketFields,
 } from './ticketScan';
 
-test('votes across repeated stubs, ignores issue date, and matches operator from saved coach', () => {
+test('votes across repeated stubs, ignores issue date, and does not infer operator from coach settings', () => {
   const stub = [
     'Name: Alice Example 123 XY',
     'Mobile: +880 1712-345678',
@@ -23,7 +24,7 @@ test('votes across repeated stubs, ignores issue date, and matches operator from
     { Ena: { '90-Mirpur-Khulna': [] } },
   );
 
-  assert.equal(result.operator, 'Ena');
+  assert.equal(result.operator, '');
   assert.equal(result.coachNumber, '90');
   assert.equal(result.passengerName, 'Alice Example');
   assert.equal(result.phoneNumber, '8801712345678');
@@ -45,13 +46,13 @@ test('uses Seat Fare times the seat count only when Total Fare is absent', () =>
   assert.equal(result.totalTaka, '1000');
 });
 
-test('leaves numeric-only dates blank and ignores Issue Date', () => {
+test('reads numeric journey dates and ignores Issue Date', () => {
   const result = extractTicketValues(
     'Date: 01/02/2026\nIssue Date: 09/12/2026\nCoach: 225lak\nTotal Fare: 900',
     {},
   );
 
-  assert.equal(result.travelDate, '');
+  assert.equal(result.travelDate, '2026-02-01');
   assert.equal(result.dateNeedsConfirmation, false);
 });
 
@@ -79,6 +80,18 @@ test('uses word-month date parts without a browser text-date parser', () => {
   assert.equal(result.travelDate, '2026-09-07');
 });
 
+test('normalizes supported printed date formats to the sheet date format', () => {
+  const dates = [
+    ['Journey Date: 10 Dec 2026', '2026-12-10'],
+    ['Travel Date: 11 Dec 2026', '2026-12-11'],
+    ['Date: 09/12/26', '2026-12-09'],
+  ] as const;
+
+  dates.forEach(([text, expected]) => {
+    assert.equal(extractTicketValues(text, {}).travelDate, expected);
+  });
+});
+
 test('reads only the leading coach code and joins a broken coach value', () => {
   const result = extractTicketValues(
     'Coach:\n[225\nlak-Khulna]',
@@ -86,7 +99,7 @@ test('reads only the leading coach code and joins a broken coach value', () => {
   );
 
   assert.equal(result.coachNumber, '225lak');
-  assert.equal(result.operator, 'Imperial');
+  assert.equal(result.operator, '');
 });
 
 test('joins a coach code split after its label when the full code matches Settings', () => {
@@ -96,7 +109,7 @@ test('joins a coach code split after its label when the full code matches Settin
   );
 
   assert.equal(result.coachNumber, '225');
-  assert.equal(result.operator, 'Ena');
+  assert.equal(result.operator, '');
 });
 
 test('preserves leading zeroes in the coach code', () => {
@@ -106,7 +119,7 @@ test('preserves leading zeroes in the coach code', () => {
   );
 
   assert.equal(result.coachNumber, '0090');
-  assert.equal(result.operator, 'Ena');
+  assert.equal(result.operator, '');
 });
 
 test('stops the coach code before a route separated by a space', () => {
@@ -115,14 +128,14 @@ test('stops the coach code before a route separated by a space', () => {
   assert.equal(result.coachNumber, '225lak');
 });
 
-test('does not auto-select when a coach number belongs to multiple operators', () => {
+test('does not guess the company from a coach listed for multiple operators', () => {
   const result = extractTicketValues(
     'Coach: 225lak',
     { Ena: { '225lak': [] }, Imperial: { '225lak': [] } },
   );
 
   assert.equal(result.operator, '');
-  assert.match(result.operatorWarning, /more than one operator/);
+  assert.match(result.operatorWarning, /could not be identified/);
 });
 
 test('preserves a printed due amount when total fare is absent', () => {
@@ -133,7 +146,7 @@ test('preserves a printed due amount when total fare is absent', () => {
   assert.equal(result.paymentMode, 'due');
 });
 
-test('reads Due and calculates Cash received, and defaults to fully paid when Due is absent', () => {
+test('calculates Cash received from Due and leaves payment fields empty when Due is absent', () => {
   const withDue = extractTicketValues(
     'Coach: 225lak\nSeats: A3\nJourney Date: 25 Dec 2026\nTo: Mirpur\nTotal Fare: 650',
     {},
@@ -143,8 +156,8 @@ test('reads Due and calculates Cash received, and defaults to fully paid when Du
   assert.equal(withDue.due, '350');
 
   const withoutDue = extractTicketValues('Total Fare: 650', {});
-  assert.equal(withoutDue.cashReceived, '650');
-  assert.equal(withoutDue.due, '0');
+  assert.equal(withoutDue.cashReceived, '');
+  assert.equal(withoutDue.due, '');
 });
 
 test('leaves an unclear or impossible Due amount blank for manual entry', () => {
@@ -165,10 +178,10 @@ test('leaves an unclear or impossible Due amount blank for manual entry', () => 
   assert.equal(impossible.due, '');
 });
 
-test('detects supported ticket companies from color profile and English field labels', () => {
+test('detects companies from their printed English text and uses color only to resolve ambiguity', () => {
   const companies = [
     {
-      text: 'Seat Fare Total Fare To: Sonapur',
+      text: 'Boarding Dropping Printed Time To: Sonapur',
       colors: {
         blueBandRatio: 0.02,
         lightBlueRatio: 0.01,
@@ -178,7 +191,7 @@ test('detects supported ticket companies from color profile and English field la
       expected: 'Lal Sabuj',
     },
     {
-      text: 'PNR Serial No To: Mirpur',
+      text: 'ENA Transport (PVT.) LTD. PNR Serial No To: Khulna',
       colors: {
         blueBandRatio: 0.7,
         lightBlueRatio: 0.03,
@@ -188,7 +201,7 @@ test('detects supported ticket companies from color profile and English field la
       expected: 'Ena',
     },
     {
-      text: 'Ticket# Coach No Journey Date To: Chittagong',
+      text: 'Imperial Express Ltd. Ticket# Coach No Journey Date Online Booking To: Cox’s Bazar',
       colors: {
         blueBandRatio: 0.05,
         lightBlueRatio: 0.55,
@@ -201,15 +214,34 @@ test('detects supported ticket companies from color profile and English field la
 
   companies.forEach(({ text, colors, expected }) => {
     assert.equal(detectTicketOperator(text, colors), expected);
+    assert.equal(detectTicketOperator(text), expected);
   });
   assert.equal(
-    detectTicketOperator('Seat Fare Total Fare', {
+    detectTicketOperator('A white ticket with blue bands', {
       blueBandRatio: 0.02,
       lightBlueRatio: 0.01,
       whiteBackgroundRatio: 0.75,
       orangeTopRatio: 0,
     }),
     '',
+  );
+  assert.equal(
+    detectTicketOperator('PNR Serial No', {
+      blueBandRatio: 0.02,
+      lightBlueRatio: 0.01,
+      whiteBackgroundRatio: 0.75,
+      orangeTopRatio: 0,
+    }),
+    'Ena',
+  );
+  assert.equal(
+    detectTicketOperator('Boarding Dropping PNR Serial No', {
+      blueBandRatio: 0.7,
+      lightBlueRatio: 0.03,
+      whiteBackgroundRatio: 0.1,
+      orangeTopRatio: 0.02,
+    }),
+    'Ena',
   );
 });
 
@@ -264,7 +296,7 @@ test('uses restricted amount readings and warns when Total Fare differs from Sea
   assert.match(result.fareWarning, /does not match/);
 });
 
-test('recognizes the saved coach owner for each supported operator', () => {
+test('does not guess the company from coach settings when printed text is unclear', () => {
   const companies = [
     { name: 'Lal Sabuj', coach: 'LS-05' },
     { name: 'Ena', coach: '90-Mirpur-Khulna' },
@@ -286,7 +318,7 @@ test('recognizes the saved coach owner for each supported operator', () => {
       { totalFare: ['1,300.00'], seatFare: [] },
     );
 
-    assert.equal(result.operator, name);
+    assert.equal(result.operator, '');
     assert.equal(result.passengerName, 'Sample Passenger');
     assert.equal(result.phoneNumber, '01712345678');
     assert.equal(result.coachNumber, coach.match(/^[A-Za-z0-9]+/)?.[0] ?? '');
@@ -297,11 +329,102 @@ test('recognizes the saved coach owner for each supported operator', () => {
   });
 });
 
+test('extracts Lal Sabuj, Ena, and Imperial example tickets', () => {
+  const tickets = [
+    {
+      text: [
+        'Name: Sample Passenger',
+        'Mobile: 01712345678',
+        'Coach: 211(AC)',
+        'Seat Number: A1',
+        'Journey Date: 10 Dec 2026',
+        'To: Sonapur',
+        'Total Fare: 650',
+        'Boarding: Main Counter',
+        'Dropping: Sonapur',
+        'Printed Time: 10:00',
+        'COUNTER COPY',
+      ].join('\n'),
+      colors: {
+        blueBandRatio: 0.02,
+        lightBlueRatio: 0.01,
+        whiteBackgroundRatio: 0.75,
+        orangeTopRatio: 0,
+      },
+      operator: 'Lal Sabuj',
+      coach: '211',
+      date: '2026-12-10',
+      destination: 'Sonapur',
+    },
+    {
+      text: [
+        'ENA Transport (PVT.) LTD.',
+        'Name: Sample Passenger',
+        'Mobile: 01712345678',
+        'Coach: [200-DHA-KHU-ECO]',
+        'Seats: E1',
+        'Journey Date: 11 Dec 2026',
+        'To: Khulna',
+        'Total Fare: 650',
+        'PNR: 123',
+        'Serial No: 456',
+        'COUNTER COPY',
+      ].join('\n'),
+      operator: 'Ena',
+      coach: '200',
+      date: '2026-12-11',
+      destination: 'Khulna',
+    },
+    {
+      text: [
+        'Imperial Express Ltd.',
+        'Name: Sample Passenger',
+        'Mobile: 01712345678',
+        'Coach No.: 300',
+        'Seat No.: A1',
+        'Journey Date: 09/12/26',
+        'To: Cox’s Bazar',
+        'Total Fare: 650',
+        'Ticket#: 123',
+        'Online Booking',
+      ].join('\n'),
+      operator: 'Imperial',
+      coach: '300',
+      date: '2026-12-09',
+      destination: 'Cox’s Bazar',
+    },
+  ];
+
+  tickets.forEach(({ text, operator, coach, date, destination, colors }) => {
+    const detectedOperator = detectTicketOperator(text, colors);
+    const result = extractTicketValues(text, {}, undefined, detectedOperator);
+    assert.equal(result.operator, operator);
+    assert.equal(result.coachNumber, coach);
+    assert.equal(result.travelDate, date);
+    assert.equal(result.toPlace, destination);
+    assert.deepEqual(getMissingTicketFields(result), []);
+  });
+});
+
+test('requires unclear handwritten Due and Cash received to be filled before adding', () => {
+  const unclearDue = extractTicketValues(
+    'Coach: 200\nName: Sample Passenger\nMobile: 01712345678\nSeats: E1\nJourney Date: 11 Dec 2026\nTo: Khulna\nTotal Fare: 650',
+    {},
+    { totalFare: ['650'], dueUnclear: true },
+    'Ena',
+  );
+
+  assert.equal(unclearDue.due, '');
+  assert.equal(unclearDue.cashReceived, '');
+  assert.deepEqual(getMissingTicketFields(unclearDue).slice(-2), ['due', 'cashReceived']);
+});
+
 test('requires two matching complete frames unless fare arithmetic confirms the amount', () => {
   const firstFrame = extractTicketValues(
-    'Coach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900',
+    'Name: Sample Passenger\nMobile: 01712345678\nCoach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900',
     {},
     { totalFare: ['900'], seatFare: [] },
+    'Ena',
   );
   const first = evaluateTicketFrame(firstFrame, '', 0);
 
@@ -311,9 +434,10 @@ test('requires two matching complete frames unless fare arithmetic confirms the 
   assert.equal(evaluateTicketFrame(firstFrame, first.signature, first.consecutiveFrames).accepted, true);
 
   const arithmeticFrame = extractTicketValues(
-    'Coach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900\nSeat Fare: 900',
+    'Name: Sample Passenger\nMobile: 01712345678\nCoach: 0090\nSeats: F2\nJourney Date: 25 Dec 2026\nTo: Dhaka\nTotal Fare: 900\nSeat Fare: 900',
     {},
     { totalFare: ['900'], seatFare: ['900'] },
+    'Ena',
   );
   assert.equal(evaluateTicketFrame(arithmeticFrame, '', 0).accepted, true);
 });

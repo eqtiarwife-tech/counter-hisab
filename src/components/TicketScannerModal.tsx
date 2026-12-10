@@ -4,9 +4,9 @@ import { Camera, ImagePlus, X } from 'lucide-react';
 import { CalendarDateField } from './CalendarDateField';
 import type { RouteFares } from '../types/ledger';
 import {
-  evaluateTicketFrame,
   extractTicketValues,
   detectTicketOperator,
+  getMissingTicketFields,
   SUPPORTED_OPERATORS,
   TICKET_FIELD_LABELS,
   type TicketAmountReadings,
@@ -18,7 +18,7 @@ interface TicketScannerModalProps {
   open: boolean;
   routeFares: RouteFares;
   onClose: () => void;
-  onConfirm: (values: TicketScanValues) => void;
+  onAutoAdd: (values: TicketScanValues) => Promise<void>;
 }
 
 const prepareCanvas = (source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement): HTMLCanvasElement => {
@@ -113,7 +113,6 @@ const AMOUNT_LABELS: Array<{ field: AmountField; labels: readonly string[] }> = 
   { field: 'totalFare', labels: TICKET_FIELD_LABELS.totalFare },
   { field: 'seatFare', labels: TICKET_FIELD_LABELS.seatFare },
   { field: 'due', labels: TICKET_FIELD_LABELS.due },
-  { field: 'paid', labels: TICKET_FIELD_LABELS.paid },
 ];
 
 interface AmountLabelMatch {
@@ -181,7 +180,7 @@ const FIELD_QUALITY_LABELS: Array<{ fields: string[]; labels: readonly string[] 
   { fields: ['toPlace'], labels: TICKET_FIELD_LABELS.toPlace },
   { fields: ['tickets'], labels: TICKET_FIELD_LABELS.seats },
   { fields: ['totalTaka'], labels: [...TICKET_FIELD_LABELS.totalFare, ...TICKET_FIELD_LABELS.seatFare] },
-  { fields: ['cashReceived', 'due'], labels: [...TICKET_FIELD_LABELS.due, ...TICKET_FIELD_LABELS.paid] },
+  { fields: ['cashReceived', 'due'], labels: TICKET_FIELD_LABELS.due },
 ];
 
 const lineMatchesLabel = (line: Line, label: string): boolean => {
@@ -349,9 +348,11 @@ const readAmountFields = async (
     totalFare: [],
     seatFare: [],
     due: [],
-    paid: [],
     dueUnclear: false,
   };
+  const dueLabelSeen = lines.some((line) =>
+    findLabelMatches(line).some(({ field }) => field === 'due'),
+  );
 
   const gap = 24;
   const confidenceByField = new Map<AmountField, number[]>();
@@ -406,6 +407,7 @@ const readAmountFields = async (
         readings.dueUnclear = true;
       }
     }
+    if (dueLabelSeen && readings.due.length === 0) readings.dueUnclear = true;
   } finally {
     await worker.setParameters({ tessedit_char_whitelist: '' });
   }
@@ -413,9 +415,10 @@ const readAmountFields = async (
     .filter(([, confidences]) => Math.max(...confidences) < 60)
     .flatMap(([field]) => {
       if (field === 'totalFare' || field === 'seatFare') return ['totalTaka'];
-      if (field === 'due' || field === 'paid') return ['cashReceived', 'due'];
+      if (field === 'due') return ['cashReceived', 'due'];
       return [];
     });
+  if (readings.dueUnclear) doubtfulFields.push('cashReceived', 'due');
   return { readings, doubtfulFields: [...new Set(doubtfulFields)] };
 };
 
@@ -438,6 +441,51 @@ const playScanSound = async (audio: AudioContext, success: boolean): Promise<voi
     playTone(320, 0, 0.15);
     playTone(240, 0.2, 0.17);
   }
+  await new Promise<void>((resolve) => {
+    window.setTimeout(resolve, success ? 160 : 400);
+  });
+};
+
+const getAudioContextConstructor = (): typeof AudioContext | undefined =>
+  window.AudioContext ||
+  (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+let sharedAudioContext: AudioContext | null = null;
+
+const prepareTicketScanAudio = (): AudioContext | null => {
+  if (window.localStorage.getItem('ticketScanSound') === 'off') return null;
+  if (!sharedAudioContext) {
+    const AudioContextConstructor = getAudioContextConstructor();
+    if (!AudioContextConstructor) return null;
+    sharedAudioContext = new AudioContextConstructor();
+  }
+  void sharedAudioContext.resume().catch((error: unknown) => {
+    console.error('Could not enable scan audio:', error);
+  });
+  return sharedAudioContext;
+};
+
+export const primeTicketScanAudio = (): void => {
+  prepareTicketScanAudio();
+};
+
+const releaseTicketScanAudio = (audio: AudioContext | null): void => {
+  if (!audio) return;
+  if (sharedAudioContext === audio) sharedAudioContext = null;
+  void audio.close().catch((error: unknown) => {
+    console.error('Could not stop scan audio:', error);
+  });
+};
+
+const speakEntry = (values: TicketScanValues): void => {
+  if (
+    typeof window.speechSynthesis === 'undefined' ||
+    typeof window.SpeechSynthesisUtterance !== 'function'
+  ) return;
+  const utterance = new window.SpeechSynthesisUtterance(
+    `Entry done. ${values.passengerName}. ${values.totalTaka} taka.`,
+  );
+  window.speechSynthesis.speak(utterance);
 };
 
 const vibrateAfterFailure = (): void => {
@@ -450,14 +498,13 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   open,
   routeFares,
   onClose,
-  onConfirm,
+  onAutoAdd,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const englishWorkerRef = useRef<Worker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const completionTimerRef = useRef<number | null>(null);
   const autoCaptureTimerRef = useRef<number | null>(null);
   const sweepFrameRef = useRef<number | null>(null);
   const captureInProgressRef = useRef(false);
@@ -474,6 +521,13 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const [scanLineMoving, setScanLineMoving] = useState(false);
   const [form, setForm] = useState<TicketScanValues | null>(null);
   const [dueFromTicket, setDueFromTicket] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [amountEditing, setAmountEditing] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(
+    () => window.localStorage.getItem('ticketScanSound') !== 'off',
+  );
+  const autoAddInProgressRef = useRef(false);
+  const autoAddFailedRef = useRef(false);
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -494,11 +548,13 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     setScanLineMoving(false);
     captureInProgressRef.current = false;
     captureAttemptedRef.current = false;
+    autoAddInProgressRef.current = false;
+    autoAddFailedRef.current = false;
+    setAdding(false);
+    setAmountEditing(false);
+    setDueFromTicket(false);
     setForm(null);
-    if (typeof window.AudioContext === 'function') {
-      audioContextRef.current = new AudioContext();
-      void audioContextRef.current.resume().catch((error: unknown) => console.error('Could not enable scan audio:', error));
-    }
+    audioContextRef.current = prepareTicketScanAudio();
 
     const loadOcrWorker = async () => {
       try {
@@ -552,10 +608,6 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       const audio = audioContextRef.current;
       englishWorkerRef.current = null;
       audioContextRef.current = null;
-      if (completionTimerRef.current !== null) {
-        window.clearTimeout(completionTimerRef.current);
-        completionTimerRef.current = null;
-      }
       if (autoCaptureTimerRef.current !== null) {
         window.clearTimeout(autoCaptureTimerRef.current);
         autoCaptureTimerRef.current = null;
@@ -566,9 +618,23 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       }
       captureInProgressRef.current = false;
       if (english) void english.terminate().catch((error: unknown) => console.error('Could not stop English OCR worker:', error));
-      if (audio) void audio.close().catch((error: unknown) => console.error('Could not stop scan audio:', error));
+      releaseTicketScanAudio(audio);
     };
   }, [open, stopCamera]);
+
+  const enableAudioForGesture = () => {
+    if (!soundEnabled) return;
+    audioContextRef.current = prepareTicketScanAudio();
+  };
+
+  const playFeedback = async (success: boolean): Promise<void> => {
+    if (!soundEnabled || !audioContextRef.current) return;
+    try {
+      await playScanSound(audioContextRef.current, success);
+    } catch (error) {
+      console.error('Could not play scan feedback:', error);
+    }
+  };
 
   const recognizeTicket = useCallback(async (
     source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement,
@@ -598,17 +664,26 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         amountRecognition.readings,
         detectedOperator,
       );
+      const doubtfulFields = [...new Set([
+        ...getDoubtfulFields(ticketLines),
+        ...amountRecognition.doubtfulFields,
+      ])];
+      const dueUnclear = values.dueUnclear ||
+        doubtfulFields.includes('due') ||
+        doubtfulFields.includes('cashReceived');
       return {
         ...values,
-        doubtfulFields: [...new Set([
-          ...getDoubtfulFields(ticketLines),
-          ...amountRecognition.doubtfulFields,
-        ])],
+        dueUnclear,
+        due: dueUnclear ? '' : values.due,
+        cashReceived: dueUnclear ? '' : values.cashReceived,
+        paymentMode: dueUnclear ? '' : values.paymentMode,
+        doubtfulFields,
       };
   }, [routeFares]);
 
   const captureFrame = useCallback(async () => {
     if (captureInProgressRef.current) return;
+    enableAudioForGesture();
     const video = videoRef.current;
     if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
       setScanError('The camera is not ready yet. Wait for the picture, then tap Scan.');
@@ -631,34 +706,25 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
 
     try {
       const values = await recognizeTicket(video);
-      const isComplete = evaluateTicketFrame(values, '', 0).complete;
+      const isComplete = getMissingTicketFields(values).length === 0;
       setScanStatus(isComplete ? 'complete' : 'scanning');
-      setDueFromTicket(values.paymentMode === 'due');
+      setDueFromTicket(values.paymentMode === 'due' || values.dueUnclear);
       stopCamera();
-      if (isComplete) {
-        navigator.vibrate?.(70);
-        if (audioContextRef.current) {
-          void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
-        }
-        completionTimerRef.current = window.setTimeout(() => {
-          completionTimerRef.current = null;
-          setForm(values);
-        }, 350);
-      } else {
-        setForm(values);
+      setForm(values);
+      if (!isComplete) {
+        vibrateAfterFailure();
+        void playFeedback(false);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'OCR could not read this frame.';
       setScanError(`Could not read the ticket. ${message} Tap Scan to try again.`);
       vibrateAfterFailure();
-      if (audioContextRef.current) {
-        void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
-      }
+      void playFeedback(false);
     } finally {
       captureInProgressRef.current = false;
       setReading(false);
     }
-  }, [recognizeTicket, stopCamera]);
+  }, [recognizeTicket, stopCamera, soundEnabled]);
 
   useEffect(() => {
     if (!open || !cameraReady || !workerReady) return undefined;
@@ -727,6 +793,7 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
 
   const scanGalleryImage = async (file: File | undefined) => {
     if (!file || captureInProgressRef.current) return;
+    enableAudioForGesture();
     captureInProgressRef.current = true;
     captureAttemptedRef.current = true;
     setReading(true);
@@ -737,21 +804,19 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       image.src = url;
       await image.decode();
       const values = await recognizeTicket(image);
-      const isComplete = evaluateTicketFrame(values, '', 0).complete;
+      const isComplete = getMissingTicketFields(values).length === 0;
       setScanStatus(isComplete ? 'complete' : 'scanning');
-      setDueFromTicket(values.paymentMode === 'due');
+      setDueFromTicket(values.paymentMode === 'due' || values.dueUnclear);
       setForm(values);
-      if (isComplete) navigator.vibrate?.(70);
-      if (isComplete && audioContextRef.current) {
-        void playScanSound(audioContextRef.current, true).catch((error: unknown) => console.error('Could not play scan success sound:', error));
+      if (!isComplete) {
+        vibrateAfterFailure();
+        void playFeedback(false);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not open the selected image.';
       setScanError(`Could not read the selected photo. ${message} Choose another photo or scan again.`);
       vibrateAfterFailure();
-      if (audioContextRef.current) {
-        void playScanSound(audioContextRef.current, false).catch((soundError: unknown) => console.error('Could not play scan failure sound:', soundError));
-      }
+      void playFeedback(false);
     } finally {
       captureInProgressRef.current = false;
       setReading(false);
@@ -763,7 +828,12 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
   const updateForm = (key: keyof TicketScanValues, value: string) => {
     setForm((current) => {
       if (!current) return current;
-      const next = { ...current, [key]: value };
+      autoAddFailedRef.current = false;
+      const next = {
+        ...current,
+        [key]: value,
+        doubtfulFields: current.doubtfulFields.filter((field) => field !== key),
+      };
       if (key === 'totalTaka') {
         const total = Number(value);
         if (Number.isFinite(total) && dueFromTicket && current.due !== '') {
@@ -776,6 +846,10 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         if (value !== '' && Number.isFinite(total)) {
           next.due = String(Math.max(0, total - Number(value)));
         }
+        next.dueUnclear = false;
+        next.doubtfulFields = next.doubtfulFields.filter(
+          (field) => field !== 'due' && field !== 'cashReceived',
+        );
         setDueFromTicket(false);
         next.paymentMode = value === '' ? '' : 'paid';
       } else if (key === 'due') {
@@ -783,6 +857,10 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
         if (value !== '' && Number.isFinite(total)) {
           next.cashReceived = String(Math.max(0, total - Number(value)));
         }
+        next.dueUnclear = false;
+        next.doubtfulFields = next.doubtfulFields.filter(
+          (field) => field !== 'due' && field !== 'cashReceived',
+        );
         setDueFromTicket(true);
         next.paymentMode = value === '' ? '' : 'due';
       } else if (key === 'phoneNumber') {
@@ -794,30 +872,18 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
     });
   };
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open || !form || reading || amountEditing || adding) return;
+    if (
+      getMissingTicketFields(form).length > 0 ||
+      autoAddInProgressRef.current ||
+      autoAddFailedRef.current
+    ) return;
 
-  const totalMissing = !form?.totalTaka.trim() || !Number.isFinite(Number(form.totalTaka));
-  const coachMissing = !form?.coachNumber.trim();
-  const dateMissing = !form?.travelDate;
-  const operatorMissing = !form?.operator;
-  const canConfirm = Boolean(form && !reading && !totalMissing && !coachMissing && !dateMissing && !operatorMissing);
-  const fieldsNotFound = form
-    ? [
-      ['Passenger name', form.passengerName],
-      ['Phone number', form.phoneNumber],
-      ['Coach number', form.coachNumber],
-      ['Travel date', form.travelDate],
-      ['To', form.toPlace],
-      ['Tickets', form.tickets],
-      ['Total taka', form.totalTaka],
-      ['Cash received', form.paymentMode ? 'present' : ''],
-    ].filter(([, value]) => !value).map(([label]) => label)
-    : [];
-
-  const confirmScan = () => {
-    if (!form || !canConfirm) return;
-    stopCamera();
-    onConfirm({
+    autoAddInProgressRef.current = true;
+    setAdding(true);
+    setScanError('');
+    const values: TicketScanValues = {
       ...form,
       passengerName: form.passengerName.trim(),
       phoneNumber: cleanPhone(form.phoneNumber),
@@ -825,18 +891,41 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
       toPlace: form.toPlace.trim(),
       cashReceived: form.cashReceived.trim(),
       due: form.due.trim(),
+    };
+    void onAutoAdd(values).then(async () => {
+      navigator.vibrate?.(70);
+      await playFeedback(true);
+      if (soundEnabled) speakEntry(values);
+      setForm(null);
+      onClose();
+    }).catch((error: unknown) => {
+      autoAddInProgressRef.current = false;
+      autoAddFailedRef.current = true;
+      setAdding(false);
+      setScanError(error instanceof Error ? `Could not add this entry. ${error.message}` : 'Could not add this entry.');
+      void playFeedback(false);
     });
-    onClose();
-  };
+  }, [adding, amountEditing, form, onAutoAdd, onClose, open, reading, soundEnabled]);
+
+  if (!open) return null;
+
+  const totalMissing = !form?.totalTaka.trim() || !Number.isFinite(Number(form.totalTaka));
+  const missingFields = form ? getMissingTicketFields(form) : [];
+  const isMissing = (key: keyof TicketScanValues): boolean => missingFields.includes(key);
 
   const renderField = (
     key: keyof TicketScanValues,
     label: string,
-    options: { required?: boolean; numeric?: boolean; invalid?: boolean; doubtful?: boolean; help?: string } = {},
+    options: {
+      required?: boolean;
+      numeric?: boolean;
+      invalid?: boolean;
+      amount?: boolean;
+    } = {},
   ) => {
     if (!form) return null;
     const value = String(form[key] ?? '');
-    const invalid = options.invalid ?? (options.required && !value.trim());
+    const invalid = options.invalid ?? Boolean(options.required);
     return (
       <label className="block space-y-1">
         <span className="text-xs font-semibold text-slate-700">{label}</span>
@@ -845,19 +934,17 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
           inputMode={options.numeric ? 'decimal' : 'text'}
           min={options.numeric ? 0 : undefined}
           value={value}
+          onFocus={options.amount ? () => setAmountEditing(true) : undefined}
+          onBlur={options.amount ? () => setAmountEditing(false) : undefined}
           onChange={(event) => updateForm(key, event.target.value)}
           aria-invalid={Boolean(invalid)}
           className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white outline-none focus:ring-2 ${
             invalid
               ? 'border-red-500 ring-red-200'
-              : options.doubtful
-                ? 'border-amber-500 bg-amber-50 focus:ring-amber-200'
-                : 'border-slate-300 focus:ring-blue-200'
+              : 'border-slate-300 focus:ring-blue-200'
           }`}
         />
         {invalid && <span className="block text-xs text-red-700">Required — fill this in to continue.</span>}
-        {!invalid && options.doubtful && <span className="block text-xs text-amber-800">Check this reading.</span>}
-        {options.help && <span className="block text-xs text-amber-800">{options.help}</span>}
       </label>
     );
   };
@@ -875,10 +962,25 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
             <Camera className="w-5 h-5" />
             <h2 id="ticket-scanner-title" className="font-bold">Scan ticket</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close camera" className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-blue-600">
-            <X className="w-5 h-5" />
-            <span className="sr-only">Close camera</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setSoundEnabled(enabled);
+                  window.localStorage.setItem('ticketScanSound', enabled ? 'on' : 'off');
+                  if (enabled) primeTicketScanAudio();
+                }}
+              />
+              Sound
+            </label>
+            <button type="button" onClick={onClose} aria-label="Close camera" className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-blue-600">
+              <X className="w-5 h-5" />
+              <span className="sr-only">Close camera</span>
+            </button>
+          </div>
         </div>
 
         {!form ? (
@@ -963,17 +1065,9 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
           </div>
         ) : (
           <div className="p-4 space-y-4">
-            <h3 className="text-base font-bold text-slate-900">Confirm ticket details</h3>
-            {form.operatorWarning && (
-              <p role="alert" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
-                {form.operatorWarning}
-              </p>
-            )}
-            {form.dateNeedsConfirmation && (
-              <p role="alert" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
-                The journey date is ambiguous. Select the correct journey date; issue date is ignored.
-              </p>
-            )}
+            <h3 className="text-base font-bold text-slate-900">
+              {adding ? 'Adding ticket entry…' : 'Complete the missing ticket details'}
+            </h3>
             {scanError && <p role="alert" className="p-3 text-sm text-red-800 bg-red-50 rounded-lg">{scanError}</p>}
             {reading && <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">Checking printed amounts...</p>}
             {form.fareWarning && (
@@ -981,75 +1075,58 @@ export const TicketScannerModal: React.FC<TicketScannerModalProps> = ({
                 {form.fareWarning}
               </p>
             )}
-            {form.doubtfulFields.length > 0 && (
-              <p role="status" className="p-3 text-sm text-amber-950 bg-amber-100 border border-amber-300 rounded-lg">
-                Yellow fields have lower OCR confidence. Please check them before adding the row.
-              </p>
-            )}
-            {!reading && fieldsNotFound.length > 0 && (
+            {missingFields.length > 0 && (
               <p className="p-3 text-sm text-slate-700 bg-slate-100 rounded-lg">
-                Not found on the ticket (left blank): {fieldsNotFound.join(', ')}.
+                Fill in the highlighted fields. The entry will be added automatically when complete.
               </p>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block space-y-1">
+              {isMissing('operator') && <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">Operator</span>
                 <select
                   value={form.operator}
                   onChange={(event) => updateForm('operator', event.target.value)}
-                  aria-invalid={operatorMissing}
-                  className={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
-                    operatorMissing
-                      ? 'border-red-500'
-                      : form.doubtfulFields.includes('operator')
-                        ? 'border-amber-500 bg-amber-50'
-                        : 'border-slate-300'
-                  }`}
+                  aria-invalid="true"
+                  className="w-full min-h-[44px] px-3 py-2 border border-red-500 rounded-lg bg-white"
                 >
                   <option value="">Choose operator</option>
                   {SUPPORTED_OPERATORS.map((operator) => <option key={operator} value={operator}>{operator}</option>)}
                 </select>
-                {operatorMissing && <span className="block text-xs text-red-700">Choose one of the three operators.</span>}
-                {!operatorMissing && form.doubtfulFields.includes('operator') && <span className="block text-xs text-amber-800">Check this reading.</span>}
-              </label>
-              {renderField('passengerName', 'Passenger name', { invalid: !form.passengerName, doubtful: form.doubtfulFields.includes('passengerName') })}
-              {renderField('phoneNumber', 'Phone number', { invalid: !form.phoneNumber, doubtful: form.doubtfulFields.includes('phoneNumber') })}
-              {renderField('coachNumber', 'Coach number', { required: true, doubtful: form.doubtfulFields.includes('coachNumber') })}
-              <label className="block space-y-1">
+                <span className="block text-xs text-red-700">Choose one of the three operators.</span>
+              </label>}
+              {isMissing('passengerName') && renderField('passengerName', 'Passenger name', { required: true })}
+              {isMissing('phoneNumber') && renderField('phoneNumber', 'Phone number', { required: true })}
+              {isMissing('coachNumber') && renderField('coachNumber', 'Coach number', { required: true })}
+              {isMissing('travelDate') && <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">Travel date</span>
                 <CalendarDateField
                   value={form.travelDate}
                   onChange={(value) => updateForm('travelDate', value)}
                   showHint
-                  ariaInvalid={dateMissing}
-                  inputClassName={`w-full min-h-[44px] px-3 py-2 border rounded-lg bg-white ${
-                    dateMissing
-                      ? 'border-red-500'
-                      : form.doubtfulFields.includes('travelDate')
-                        ? 'border-amber-500 bg-amber-50'
-                        : 'border-slate-300'
-                  }`}
+                  ariaInvalid
+                  inputClassName="w-full min-h-[44px] px-3 py-2 border border-red-500 rounded-lg bg-white"
                 />
-                {dateMissing && <span className="block text-xs text-red-700">Required — enter the journey date.</span>}
-                {!dateMissing && form.doubtfulFields.includes('travelDate') && <span className="block text-xs text-amber-800">Check this reading.</span>}
-              </label>
-              {renderField('toPlace', 'To', { invalid: !form.toPlace, doubtful: form.doubtfulFields.includes('toPlace') })}
-              {renderField('tickets', 'Tickets', { numeric: true, invalid: !form.tickets, doubtful: form.doubtfulFields.includes('tickets') })}
-              {renderField('totalTaka', 'Total taka', { required: true, numeric: true, invalid: totalMissing, doubtful: form.doubtfulFields.includes('totalTaka') })}
-              {renderField('cashReceived', 'Cash received', { numeric: true, doubtful: form.doubtfulFields.includes('cashReceived') })}
-              {renderField('due', 'Due', { numeric: true, doubtful: form.doubtfulFields.includes('due') })}
+                <span className="block text-xs text-red-700">Required — enter the journey date in DD/MM/YYYY.</span>
+              </label>}
+              {isMissing('toPlace') && renderField('toPlace', 'To', { required: true })}
+              {isMissing('tickets') && renderField('tickets', 'Tickets', { required: true, numeric: true })}
+              {isMissing('totalTaka') && renderField('totalTaka', 'Total taka', { required: true, numeric: true, invalid: totalMissing })}
+              {isMissing('cashReceived') && renderField('cashReceived', 'Cash received', { required: true, numeric: true, amount: true })}
+              {isMissing('due') && renderField('due', 'Due', { required: true, numeric: true, amount: true })}
             </div>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+            {autoAddFailedRef.current && (
               <button
                 type="button"
-                onClick={confirmScan}
-                disabled={!canConfirm}
-                className="min-h-[48px] px-5 rounded-lg bg-blue-700 text-white font-bold disabled:opacity-50"
+                onClick={() => {
+                  autoAddFailedRef.current = false;
+                  setAdding(false);
+                  setForm((current) => current ? { ...current } : current);
+                }}
+                className="min-h-[44px] px-4 rounded-lg bg-blue-700 text-white font-bold"
               >
-                OK — add to entry row
+                Retry adding entry
               </button>
-            </div>
-            <p className="text-xs text-slate-500">Review every value before adding it. Commission is calculated by the existing sheet.</p>
+            )}
           </div>
         )}
       </section>

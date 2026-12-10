@@ -11,7 +11,6 @@ export const TICKET_FIELD_LABELS = {
   seatFare: ['Seat Fare'],
   toPlace: ['To'],
   due: ['Balance Due', 'Due Amount', 'Due'],
-  paid: ['Amount Paid', 'Paid Amount', 'Cash Received', 'Paid'],
 } as const;
 
 export interface TicketColorProfile {
@@ -25,23 +24,24 @@ export const TICKET_COMPANY_CONFIG = [
   {
     operator: 'Lal Sabuj',
     color: 'white',
-    fieldLabels: ['Departure Time', 'Seat Fare', 'Total Fare', 'Boarding', 'Dropping', 'Printed Time'],
+    brandNames: [],
+    identifyingLabels: ['Boarding', 'Dropping', 'Printed Time', 'Issue Date'],
   },
   {
     operator: 'Ena',
     color: 'blue-bands',
-    fieldLabels: ['PNR', 'Issued By', 'Serial No', 'Departure Time', 'Mobile', 'Seats'],
+    brandNames: ['ENA Transport'],
+    identifyingLabels: ['PNR', 'Serial No', 'Issued On'],
   },
   {
     operator: 'Imperial',
     color: 'light-blue',
-    fieldLabels: ['Ticket#', 'Coach No', 'Journey Date', 'Seat No', 'Issued By', 'Online Booking'],
+    brandNames: ['Imperial Express'],
+    identifyingLabels: ['Ticket#', 'Online Booking', 'Gender', 'Age'],
   },
 ] as const;
 
 export const SUPPORTED_OPERATORS = TICKET_COMPANY_CONFIG.map(({ operator }) => operator);
-
-const KNOWN_DESTINATIONS = ['Sonapur', 'Chittagong', 'Mirpur'];
 
 const normalizeTicketText = (value: string): string =>
   ` ${value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
@@ -50,25 +50,32 @@ export function detectTicketOperator(
   text: string,
   colors?: TicketColorProfile,
 ): string {
-  if (!colors) return '';
   const normalizedText = normalizeTicketText(text);
-  const hasDestination = KNOWN_DESTINATIONS.some((destination) =>
-    normalizedText.includes(normalizeTicketText(destination)),
+  const brandMatches = TICKET_COMPANY_CONFIG.filter(({ brandNames }) =>
+    brandNames.some((brand) => normalizedText.includes(normalizeTicketText(brand))),
   );
-  const matches = TICKET_COMPANY_CONFIG.filter(({ color, fieldLabels }) => {
-    const colorMatches = color === 'white'
-      ? colors.whiteBackgroundRatio >= 0.45 && colors.blueBandRatio < 0.2
-      : color === 'blue-bands'
-        ? colors.blueBandRatio >= 0.18 &&
-          (colors.orangeTopRatio >= 0.002 || colors.blueBandRatio >= 0.35)
-        : colors.lightBlueRatio >= 0.2 && colors.blueBandRatio < 0.35;
-    if (!colorMatches) return false;
-    const matchedFields = fieldLabels.filter((label) =>
+  if (brandMatches.length === 1) return brandMatches[0].operator;
+  if (brandMatches.length > 1) return '';
+
+  const textMatches = TICKET_COMPANY_CONFIG.filter(({ identifyingLabels }) =>
+    identifyingLabels.filter((label) =>
       normalizedText.includes(normalizeTicketText(label)),
-    ).length;
-    return hasDestination ? matchedFields >= 1 : matchedFields >= 3;
+    ).length >= 2,
+  );
+  if (textMatches.length === 1) return textMatches[0].operator;
+  if (!colors || textMatches.length < 2) return '';
+
+  const colorMatches = textMatches.filter(({ color }) => {
+    if (color === 'white') {
+      return colors.whiteBackgroundRatio >= 0.45 && colors.blueBandRatio < 0.2;
+    }
+    if (color === 'blue-bands') {
+      return colors.blueBandRatio >= 0.18 &&
+        (colors.orangeTopRatio >= 0.002 || colors.blueBandRatio >= 0.35);
+    }
+    return colors.lightBlueRatio >= 0.2 && colors.blueBandRatio < 0.35;
   });
-  return matches.length === 1 ? matches[0].operator : '';
+  return colorMatches.length === 1 ? colorMatches[0].operator : '';
 }
 
 export interface TicketScanValues {
@@ -82,6 +89,7 @@ export interface TicketScanValues {
   phoneNumber: string;
   travelDate: string;
   dateNeedsConfirmation: boolean;
+  dueUnclear: boolean;
   toPlace: string;
   tickets: string;
   totalTaka: string;
@@ -94,7 +102,6 @@ export interface TicketAmountReadings {
   totalFare?: string[];
   seatFare?: string[];
   due?: string[];
-  paid?: string[];
   dueUnclear?: boolean;
 }
 
@@ -110,13 +117,7 @@ export function evaluateTicketFrame(
   previousSignature: string,
   previousCount: number,
 ): TicketFrameDecision {
-  const complete = Boolean(
-    values.coachNumber &&
-    values.totalTaka &&
-    values.travelDate &&
-    values.toPlace &&
-    Number(values.tickets) > 0,
-  );
+  const complete = getMissingTicketFields(values).length === 0;
   if (!complete) {
     return { complete: false, signature: '', consecutiveFrames: 0, accepted: false };
   }
@@ -229,6 +230,12 @@ function readMoney(values: string[]): number | undefined {
 }
 
 function parseTravelDate(raw: string): { value: string; ambiguous: boolean } {
+  const numericMatch = raw.trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+  if (numericMatch) {
+    const year = Number(numericMatch[3].length === 2 ? `20${numericMatch[3]}` : numericMatch[3]);
+    return validIsoDate(year, Number(numericMatch[2]), Number(numericMatch[1]));
+  }
+
   const match = raw.trim().match(
     /^(\d{1,2})(?:st|nd|rd|th)?[\s,./-]+([A-Za-z]{3,9})\.?[\s,./-]+(\d{4})$/i,
   );
@@ -268,7 +275,8 @@ function countSeats(values: string[]): number | undefined {
 }
 
 function extractCoachCode(value: string): string {
-  const withoutBrackets = value.replace(/[\[\]()]/g, '').trim();
+  const withoutClass = value.replace(/\s*\([^)]*\)/g, '');
+  const withoutBrackets = withoutClass.replace(/[\[\]]/g, '').trim();
   return withoutBrackets.match(/^[A-Za-z0-9]+/)?.[0] ?? '';
 }
 
@@ -336,16 +344,6 @@ function cleanPassengerName(value: string): string {
   return words.join(' ');
 }
 
-function matchCoachOperators(coach: string, routeFares: RouteFares): string[] {
-  const key = normalizedKey(extractCoachCode(coach));
-  if (!key) return [];
-  return Object.entries(routeFares)
-    .filter(([, coaches]) => Object.keys(coaches).some(
-      (savedCoach) => normalizedKey(extractCoachCode(savedCoach)) === key,
-    ))
-    .map(([operator]) => operator);
-}
-
 export function extractTicketValues(
   text: string,
   routeFares: RouteFares,
@@ -363,7 +361,8 @@ export function extractTicketValues(
   const parsedDates = dateCandidates.map(parseTravelDate);
   const parsedDateValues = parsedDates.map(({ value }) => value).filter(Boolean);
   const travelDate = mostFrequent(parsedDateValues, (value) => value);
-  const dateNeedsConfirmation = !travelDate && parsedDates.some(({ ambiguous }) => ambiguous);
+  const dateNeedsConfirmation = new Set(parsedDateValues).size > 1 ||
+    (parsedDates.length > 1 && parsedDates.some(({ value }) => !value));
 
   const seatValues = extractLabelValues(text, TICKET_FIELD_LABELS.seats);
   const ticketsCount = countSeats(seatValues);
@@ -374,7 +373,6 @@ export function extractTicketValues(
     amountReadings?.seatFare ?? extractLabelValues(text, TICKET_FIELD_LABELS.seatFare),
   );
   const rawDue = readMoney(amountReadings?.due ?? extractLabelValues(text, TICKET_FIELD_LABELS.due));
-  const paid = readMoney(amountReadings?.paid ?? extractLabelValues(text, TICKET_FIELD_LABELS.paid));
   const calculatedTotal = seatFare !== undefined && ticketsCount !== undefined
     ? seatFare * ticketsCount
     : undefined;
@@ -392,32 +390,15 @@ export function extractTicketValues(
     : '';
 
   const coachNumber = mostFrequent(extractCoachValues(text, routeFares), normalizedKey);
-  const coachOperators = matchCoachOperators(coachNumber, routeFares);
-  const knownCoachOperators = coachOperators
-    .map((operator) => SUPPORTED_OPERATORS.find((name) => normalizedKey(name) === normalizedKey(operator)))
-    .filter((operator): operator is (typeof SUPPORTED_OPERATORS)[number] => Boolean(operator));
-  const operator = detectedOperator ||
-    (knownCoachOperators.length === 1 ? knownCoachOperators[0] : '');
+  const operator = detectedOperator;
   const operatorWarning = operator
     ? ''
-    : knownCoachOperators.length > 1
-    ? 'This coach number matches more than one operator in Settings. Please choose.'
-    : knownCoachOperators.length === 0
-      ? 'This coach number was not found in Settings. Please choose an operator.'
-      : '';
+    : 'The ticket company could not be identified from its printed text. Please choose an operator.';
 
-  let cashReceived = '';
-  let paymentMode: TicketScanValues['paymentMode'] = '';
-  if (due !== undefined) {
-    if (total !== undefined) cashReceived = String(Math.max(0, total - due));
-    paymentMode = 'due';
-  } else if (paid !== undefined) {
-    cashReceived = String(paid);
-    paymentMode = 'paid';
-  } else if (total !== undefined && !dueUnclear) {
-    cashReceived = String(total);
-    paymentMode = 'paid';
-  }
+  const cashReceived = due !== undefined && total !== undefined
+    ? String(Math.max(0, total - due))
+    : '';
+  const paymentMode: TicketScanValues['paymentMode'] = due !== undefined ? 'due' : '';
 
   const phoneCandidates = extractLabelValues(text, TICKET_FIELD_LABELS.phoneNumber)
     .filter((value) => {
@@ -443,19 +424,41 @@ export function extractTicketValues(
     phoneNumber: phone.replace(/\D/g, ''),
     travelDate,
     dateNeedsConfirmation,
+    dueUnclear,
     toPlace: destination,
     tickets: ticketsCount === undefined ? '' : String(ticketsCount),
     totalTaka: total === undefined ? '' : String(total),
     cashReceived,
-    due: due === undefined
-      ? dueUnclear
-        ? ''
-        : total !== undefined && paid !== undefined
-          ? String(Math.max(0, total - paid))
-          : total !== undefined
-            ? '0'
-            : ''
-      : String(due),
+    due: due === undefined ? '' : String(due),
     paymentMode,
   };
+}
+
+export function getMissingTicketFields(values: TicketScanValues): Array<keyof TicketScanValues> {
+  const requiredFields: Array<keyof TicketScanValues> = [
+    'operator',
+    'passengerName',
+    'phoneNumber',
+    'coachNumber',
+    'travelDate',
+    'toPlace',
+    'tickets',
+    'totalTaka',
+  ];
+  const missing = requiredFields.filter((field) => {
+    const value = values[field];
+    const empty = typeof value !== 'string' || !value.trim();
+    const invalidTotal = field === 'totalTaka' &&
+      (!Number.isFinite(Number(value)) || Number(value) < 0);
+    const invalidTickets = field === 'tickets' && Number(value) <= 0;
+    const unclearDate = field === 'travelDate' && values.dateNeedsConfirmation;
+    return empty || invalidTotal || invalidTickets || unclearDate ||
+      values.doubtfulFields.includes(field);
+  });
+  if (values.dueUnclear || values.doubtfulFields.includes('due') ||
+    values.doubtfulFields.includes('cashReceived')) {
+    if (!values.due.trim()) missing.push('due');
+    if (!values.cashReceived.trim()) missing.push('cashReceived');
+  }
+  return missing;
 }

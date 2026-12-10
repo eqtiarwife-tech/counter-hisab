@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Undo2 } from 'lucide-react';
 import { calculateRowCommission, calculateSaleCommission } from '../lib/commission';
 import {
   formatEntryDateDisplay,
@@ -14,7 +14,7 @@ import {
   type TicketSale,
 } from '../types/ledger';
 import { ExcelDateCell } from './ExcelDateCell';
-import { TicketScannerModal } from './TicketScannerModal';
+import { primeTicketScanAudio, TicketScannerModal } from './TicketScannerModal';
 
 interface TicketSalesGridProps {
   sales: TicketSale[];
@@ -112,6 +112,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
   const [editingValues, setEditingValues] = useState<Record<string, RowEditState>>({});
   const editingRef = useRef<Record<string, RowEditState>>({});
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [recentScanId, setRecentScanId] = useState<string | null>(null);
+  const [undoingScan, setUndoingScan] = useState(false);
+  const recentScanTimerRef = useRef<number | null>(null);
   const mobileCashInputRef = useRef<HTMLInputElement | null>(null);
 
   const cellRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({});
@@ -216,30 +219,61 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
     }));
   };
 
-  const addScannedTicketToDraft = (values: TicketScanValues) => {
-    updateDraft((previous) => ({
-      ...previous,
-      operator: values.operator,
-      passengerName: values.passengerName,
-      phoneNumber: values.phoneNumber,
-      coachNumber: values.coachNumber,
+  const addScannedTicket = async (values: TicketScanValues): Promise<void> => {
+    const tickets = Math.max(0, Number(values.tickets) || 0);
+    const totalTaka = Math.max(0, Number(values.totalTaka) || 0);
+    const cashReceived = Math.max(0, Number(values.cashReceived) || 0);
+    const saleId = await onAddSale({
+      businessDate,
+      entryDate: formatEntryTimestamp(new Date()),
+      operator: values.operator.trim(),
+      passengerName: values.passengerName.trim(),
+      phoneNumber: values.phoneNumber.replace(/\D/g, ''),
+      coachNumber: values.coachNumber.trim(),
       travelDate: values.travelDate,
-      toPlace: values.toPlace,
-      tickets: values.tickets,
-      totalTaka: values.totalTaka,
-      cashReceived: values.cashReceived,
-      farePerTicket: '',
-    }));
-    if (!values.cashReceived) {
-      requestAnimationFrame(() => {
-        if (window.matchMedia('(max-width: 767px)').matches) {
-          mobileCashInputRef.current?.focus();
-        } else {
-          focusCell('new', 'cashReceived');
-        }
-      });
+      fromPlace: '',
+      toPlace: values.toPlace.trim(),
+      tickets,
+      totalTaka,
+      cashReceived,
+      due: calculateDue(totalTaka, cashReceived, values.cashReceived.trim() !== ''),
+      commission: calculateRowCommission(tickets, values.operator, operators, values.coachNumber),
+      farePerTicket: null,
+    });
+    if (recentScanTimerRef.current !== null) {
+      window.clearTimeout(recentScanTimerRef.current);
+    }
+    setRecentScanId(saleId);
+    recentScanTimerRef.current = window.setTimeout(() => {
+      recentScanTimerRef.current = null;
+      setRecentScanId((current) => current === saleId ? null : current);
+    }, 5000);
+  };
+
+  const undoScannedTicket = async () => {
+    if (!recentScanId || undoingScan) return;
+    const saleId = recentScanId;
+    setUndoingScan(true);
+    try {
+      await onDeleteSale(saleId);
+      setRecentScanId(null);
+      setRowSaveError('');
+      if (recentScanTimerRef.current !== null) {
+        window.clearTimeout(recentScanTimerRef.current);
+        recentScanTimerRef.current = null;
+      }
+    } catch (error) {
+      setRowSaveError(error instanceof Error ? error.message : 'Could not undo the scanned ticket.');
+    } finally {
+      setUndoingScan(false);
     }
   };
+
+  useEffect(() => () => {
+    if (recentScanTimerRef.current !== null) {
+      window.clearTimeout(recentScanTimerRef.current);
+    }
+  }, []);
 
   const updateDraftCoach = (coachNumber: string) => {
     updateDraft((prev) => ({
@@ -644,7 +678,10 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setScannerOpen(true)}
+            onClick={() => {
+              primeTicketScanAudio();
+              setScannerOpen(true);
+            }}
             className="min-h-[40px] px-3 py-1.5 rounded-lg md:rounded-sm bg-white text-blue-800 text-sm font-bold hover:bg-blue-50"
           >
             Scan ticket
@@ -658,6 +695,20 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         <p role="alert" className="px-3 py-2 text-xs text-red-700 bg-red-50">
           {rowSaveError || draftSaveError}
         </p>
+      )}
+      {recentScanId && (
+        <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-green-950 bg-green-100">
+          <span>Ticket entry added.</span>
+          <button
+            type="button"
+            onClick={() => void undoScannedTicket()}
+            disabled={undoingScan}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded px-2 font-semibold hover:bg-green-200 disabled:opacity-60"
+          >
+            <Undo2 className="h-4 w-4" />
+            Undo
+          </button>
+        </div>
       )}
 
       {/* Mobile Native Card Layout */}
@@ -912,7 +963,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
           return (
             <div
               key={row.id}
-              className="bg-white border border-blue-300 rounded-2xl p-4 space-y-3 shadow-xs"
+              className={`bg-white border border-blue-300 rounded-2xl p-4 space-y-3 shadow-xs transition-colors duration-1000 ${
+                recentScanId === row.id ? 'bg-green-100 ring-2 ring-green-500' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100">
                 <div className="flex items-center gap-2">
@@ -1409,7 +1462,9 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
               return (
                 <tr
                   key={row.id}
-                  className="bg-[#F5F9FF] border-b border-blue-200 hover:bg-blue-50 h-10"
+                  className={`bg-[#F5F9FF] border-b border-blue-200 hover:bg-blue-50 h-10 ${
+                    recentScanId === row.id ? 'bg-green-100 animate-pulse' : ''
+                  }`}
                 >
                   <td className="px-0.5 py-1 text-center font-semibold text-blue-950 font-mono-num bg-blue-100/50 border-r border-blue-200">
                     {visibleSales.length - idx}
@@ -1696,7 +1751,7 @@ export const TicketSalesGrid: React.FC<TicketSalesGridProps> = ({
         open={scannerOpen}
         routeFares={routeFares}
         onClose={() => setScannerOpen(false)}
-        onConfirm={addScannedTicketToDraft}
+        onAutoAdd={addScannedTicket}
       />
     </section>
   );
